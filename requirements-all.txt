@@ -1,0 +1,13 @@
+-r requirements.txt
+# 其他设备及 V4 异物检测
+pandas
+Pillow
+torch
+torchvision
+timm
+ultralytics
+PyAutoGUI
+scikit-learn
+paddleocr>=3,<4
+paddlepaddle>=3,<4
+pypdfium2
