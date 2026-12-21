@@ -98,12 +98,19 @@ def compile_rules(contents, smt=False):
 def match_rules(rules, *fields):
     models = {}
     blocked = set()
+    sources = {}
     for line, patterns, types, model, threshold in rules:
         if len(fields) != len(patterns):
             raise ValueError('器件字段与规则表不一致')
-        if not all(pattern is None or (value and pattern.search(value))
-                   for pattern, value in zip(patterns, fields)):
+        # 已知字段冲突时排除该行。缺字段时不能据此放行，也不能排除潜在黑名单。
+        conditions = [(pattern, value) for pattern, value in zip(patterns, fields)
+                      if pattern is not None]
+        if any(value and not pattern.search(value) for pattern, value in conditions):
             continue
+        if any(not value for _, value in conditions):
+            if model is not None:
+                continue
+            logger.debug("[复判规则] 器件 %s 字段缺失，无法排除第 %d 行黑名单，按禁判处理", fields, line)
         if not types:  # 报错列留空，无论 Model 是否填写均禁判整颗器件。
             logger.debug("[复判规则] 第 %d 行禁判整颗器件 %s", line, fields)
             return {}
@@ -112,8 +119,17 @@ def match_rules(rules, *fields):
             blocked.update(types)
         else:
             for algo_type in types:
-                models.setdefault(algo_type, (model, threshold))
-    return {key: model for key, model in models.items() if key not in blocked}
+                if algo_type not in models:
+                    models[algo_type] = model, threshold
+                    sources[algo_type] = line
+    for key in blocked:
+        models.pop(key, None)
+    if models:
+        logger.debug("[复判规则] 器件 %s 可判报错及对应白名单行号 %s",
+                     fields, {key: sources[key] for key in sorted(models)})
+    elif not blocked:
+        logger.debug("[复判规则] 器件 %s 未命中任何规则，保留 NG", fields)
+    return models
 
 
 CLS_IMG_SIZE = 224

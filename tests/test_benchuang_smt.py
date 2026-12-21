@@ -182,6 +182,14 @@ class SMTReviewTest(unittest.TestCase):
         self.configure(("*", "^999", None, r"L_LIFT\S_NO_SOLDER", self.rc))
         self.assertEqual(self.process(), (["AING", "AING"], 0))
 
+    def test_missing_package_cannot_bypass_possible_blacklist(self):
+        allow = ("*", None, None, r"L_LIFT\S_NO_SOLDER", self.rc)
+        self.configure(allow, ("C19", None, "BGA", "S_NO_SOLDER", None),
+                       ("^R", None, "SCN", None, None))
+        self.assertEqual(self.process(), (["AIOK", "AING"], 1))
+        self.configure(allow, (None, None, "BGA", None, None))
+        self.assertEqual(self.process("next"), (["AING", "AING"], 0))
+
     def test_blacklist_precedes_cached_ok(self):
         allow = ("C19", None, None, r"L_LIFT\S_NO_SOLDER", self.rc)
         self.configure(allow, (None, "0873", None, "S_NO_SOLDER", None))

@@ -1336,6 +1336,7 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
 
     # ResultData 只按 PartID 和窗口号回写。不同 FOV 共用 PartID 时不能互相放行。
     parts_to_review = []
+    resolved_count = 0
     for node in loop_nodes:
         part = node
         if is_container_mode:
@@ -1386,6 +1387,13 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
         sample_hash = None
 
         window_nodes = node.findall('.//WindowData') or node.findall('.//WINDOWDATA') or node.findall('.//windowdata')
+        # 回写只按窗口号定位，重复或缺失的编号可能把禁判项一并清除。
+        window_ids = [re.sub(r'^window', '', (w.findtext('ID') or w.findtext('Id') or w.findtext('id') or '').strip(),
+                             flags=re.IGNORECASE) for w in window_nodes]
+        if (not window_ids or len(set(window_ids)) != len(window_ids)
+                or not all(window_ids)):
+            logging.warning("[复判规则] 器件=%s@%s 窗口编号缺失或重复，保留 NG", parent_id, part_id)
+            continue
         part_ok_windows = resultdata_ok_windows.get(part_id, set())
 
         part_is_fully_ok = True
@@ -1393,10 +1401,7 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
         part_ai_rescued_count = 0
         part_window_count = 0
 
-        for window in window_nodes:
-            raw_win_id = get_text_ignore_case(window, ['ID', 'Id', 'id'])
-            win_id = raw_win_id[6:] if raw_win_id.lower().startswith('window') else raw_win_id
-
+        for window, win_id in zip(window_nodes, window_ids):
             enable_node = None
             for e_tag in ['ENABLE', 'Enable', 'enable', 'IsEnable']:
                 enable_node = window.find(e_tag)
@@ -1493,6 +1498,7 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                 part_is_fully_ok = False
 
         if has_enabled_windows and part_is_fully_ok:
+            resolved_count += 1
             if part_ai_rescued_count > 0:
                 fully_ok_part_ids.add(part_id)
                 if node in parent_map:
@@ -1537,6 +1543,10 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
 
     logger.debug(f"单板 {board_code} 复判完成：共检查支持的NG窗口 {total_win_checked} 个，AI 复判为 OK 的窗口 {total_win_ok} 个")
 
+    if not ai_ok_window_ids:
+        logger.debug("[复判规则] 本板无 AI 放行窗口，保留原始 NG 文件")
+        return False
+
     deleted_part_count = 0
     for parent, child in nodes_to_remove:
         try:
@@ -1568,29 +1578,8 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
         except Exception as e:
             logging.error(f"  --> [ResultData] 同步异常: {e}")
 
-    any_ng_remaining = False
-    for node, _, fields in parts_to_review:
-        p_id = fields.get('id')
-        win_nodes = node.findall('.//WindowData') or node.findall('.//WINDOWDATA') or node.findall('.//windowdata')
-        for w in win_nodes:
-            raw_win_id = get_text_ignore_case(w, ['ID', 'Id', 'id'])
-            current_win_id = raw_win_id[6:] if raw_win_id.lower().startswith('window') else raw_win_id
-            if p_id in ai_ok_window_ids and current_win_id in ai_ok_window_ids[p_id]:
-                continue
-            if p_id in resultdata_ok_windows and current_win_id in resultdata_ok_windows[p_id]:
-                continue
-            e_node = None
-            for e_tag in ['ENABLE', 'Enable', 'enable', 'IsEnable']:
-                e_node = w.find(e_tag)
-                if e_node is not None:
-                    break
-            if e_node is not None and e_node.text and e_node.text.strip().lower() == 'true':
-                any_ng_remaining = True
-                break
-        if any_ng_remaining:
-            break
-
-    if not any_ng_remaining:
+    # 跳过的器件仍为 NG，不能仅凭 ResultData 中的旧 OK 标志清空整板。
+    if resolved_count == part_count:
         if root.text and "machine result" in root.text.lower():
             new_header = re.sub(r'(machine result\s*:\s*)NG', r'\g<1>OK', root.text, flags=re.IGNORECASE)
             ok_content = f"<total>\n{new_header.strip()}\n</total>"

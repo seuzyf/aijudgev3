@@ -34,3 +34,22 @@ class RuleThresholdTest(unittest.TestCase):
         self.assertEqual(len(logs.output), 5)
         self.assertEqual(match_rules(rules, '', '', 'SC0603'),
                          {'0': (model, 0.), '1': (model, 1.)})
+
+    def test_blacklist_wins_in_both_orders_and_unmatched_has_no_route(self):
+        model = 'benchuang_cls_RC.onnx'
+        for smt, columns, key in ((False, RULE_COLUMNS, '1'), (True, SMT_COLUMNS, 'blob')):
+            allow = ('^C', '^0873', None, key, model, .8)
+            for deny in [(None, None, 'SCN', None, model, .8),
+                         (None, None, 'SCN', key, None, None)]:
+                for rows in ((allow, deny), (deny, allow)):
+                    book = Workbook()
+                    book.active.title = '规则'
+                    book.active.append(columns)
+                    for row in rows:
+                        book.active.append(row)
+                    data = io.BytesIO()
+                    book.save(data)
+                    rules = compile_rules(data.getvalue(), smt)
+                    self.assertEqual(match_rules(rules, 'C19', '087300', 'SCN01'), {})
+                    self.assertEqual(match_rules(rules, 'C19', '999', 'SC01'), {})
+                    self.assertEqual(match_rules(rules, 'C19', '087300', 'SC01'), {key: (model, .8)})

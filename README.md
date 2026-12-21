@@ -35,7 +35,8 @@ python build.py --resources "D:\AI-Repair"
 
 - `benchuangV2.xlsx` 和 `benchuangV4.xlsx` 仍分别对应 XML 的 Type 和 CSV 的 NG_NAME。两张表放在 EXE 旁，软件版本号 V3 不影响规则表名称。
 - 奔创 SMT（V4）的第二个路径为 XML 路径，配置仍用 `ResultPath`。推荐选择产品目录（例如 `Image/HUAWEI/test-0626`）。若 CSV 有 GROUPNAME 和 JOBNAME，也可选择 Image 根目录。按板目录下 `ARRAY@PARTID.xml` 的 `PartData/PackageName` 读取封装，与 OBB 使用的 Roi/a 共用解析。
-- V4 规则表固定六列，依次为 REFID、PARTCODE、PackageName、NG_NAME、Model、Threshold。前三列至少填写一项，多个条件同时满足，空白或单独 * 不限。封装缺失时带封装正则的行不命中，未限定封装的规则仍可命中。默认封装列留空，需要时可从「V2逐行翻译」复制 B2:B10 到「规则」C2:C10。
+- V2、V4 仅对匹配白名单的报错复判。黑名单优先，与行号无关。Type 或 NG_NAME 留空禁判整颗器件，填写报错但 Model 留空仅禁判指定报错。若设备字段缺失且其余条件无法排除某条黑名单，按该行范围保留 NG。DEBUG 日志可查看器件条件及对应行号。
+- V4 规则表固定六列，依次为 REFID、PARTCODE、PackageName、NG_NAME、Model、Threshold。前三列至少填写一项，多个条件同时满足，空白或单独 * 不限。封装缺失时无法命中带封装条件的白名单。默认封装列留空，需要时可从「V2逐行翻译」复制 B2:B10 到「规则」C2:C10。
 - 在 F 列 `Threshold` 给每个启用的模型行填入 0 至 1 的数值。新模板预填 0.8。缺列时整表不生效，缺值或越界时对应报错保留 NG 并记录行号。禁判行无需填写。
 - 保存后下一板使用新阈值，奔创 SMT 和 SMTv2 不再读取全局 `okRange` 判定。需要不同阈值时将报错拆到多行。二分类比较 OK 概率，OBB 筛选检测置信度，角度容差不变。
 - 复判记录写入 `history.csv`，统计使用可重建的 `history.sqlite3` 索引。运行日志为 `check.log`，每份约 1 MiB，保留 5 份轮转备份。
