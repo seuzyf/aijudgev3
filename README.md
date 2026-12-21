@@ -7,7 +7,7 @@
 在 V3 目录使用现有的 Windows 打包环境执行以下命令。使用完整设备依赖时，请沿用现场可用的 Python、PyTorch 和 Paddle 版本。依赖清单没有锁定版本，尚未验证 Windows 7 兼容性。
 
 ```bat
-cd aijudge-v3
+cd aijudgev3
 python -m pip install -r requirements-all.txt
 python build.py --resources "D:\AI-Repair"
 ```
