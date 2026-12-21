@@ -26,3 +26,7 @@ __pycache__/
 /samples/
 /workbench.json
 /workbench.lock
+
+/training_runs/
+/training_env/
+/station_sync.json

@@ -28,7 +28,18 @@ def model_files():
     return sorted(names)
 
 
-def copy_resources(source, output):
+def copy_training(output):
+    for name in ("local_train.py", "workbench_classes.py", "requirements-training.txt",
+                 "aoi_train_studio/core/__init__.py", "aoi_train_studio/core/cls_trainer.py",
+                 "aoi_train_studio/core/obb_trainer.py"):
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / name, target)
+
+
+def copy_resources(source, output, training=False):
+    if training:
+        copy_training(output)
     for name in RULES + ICONS:
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +59,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resources", type=Path, default=ROOT,
                         help="包含 model、temp、img/click.jpg 的旧版安装目录，默认使用 v3")
+    parser.add_argument("--training", action="store_true", help="工程版，附带本机训练入口与脚本")
     args = parser.parse_args()
     source = args.resources.resolve()
     if not source.is_dir():
@@ -66,8 +78,12 @@ def main():
 
     today = date.today()
     app = f"AOI智能复判系统V3.{today.month}.{today.day}"
+    if args.training:
+        app += "-工程版"
     cmd = [sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm",
            "--onedir", "--noconsole", "--name", app, "--icon", ICONS[0]]
+    if not args.training:
+        cmd.extend(["--exclude-module", "training_view"])
     for module in (*DEVICE_MODULE_MAP.values(), "openpyxl"):
         cmd.extend(["--hidden-import", module])
     # yw.pkl 还原 sklearn 对象时依赖动态导入。
@@ -78,7 +94,7 @@ def main():
             cmd.extend(["--collect-all", module])
     subprocess.run(cmd + ["main.py"], cwd=ROOT, check=True)
     output = ROOT / "dist" / app
-    copy_resources(source, output)
+    copy_resources(source, output, args.training)
     print(f"打包输出 {output}")
     if models:
         print("警告：缺少奔创模型，部署前请补入 model 目录：" + ", ".join(models))

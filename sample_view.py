@@ -2,6 +2,8 @@
 
 import json
 import logging
+import sys
+from importlib.util import find_spec
 import re
 import time
 from collections import deque
@@ -267,6 +269,8 @@ class SampleDialog(W.QDialog):
         outer = W.QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 12)
         outer.setSpacing(10)
+        self.training = None
+        self.datasets = {}
         self.mode = "CLS"
         self.saved_views = {}
         self.mode_buttons = {}
@@ -290,8 +294,12 @@ class SampleDialog(W.QDialog):
         for text, icon, fn in (
             ("导入图片", "in", self.import_files), ("批量复测", "records", self.submit),
             ("模型对比", "chart", self.compare), ("导出数据集", "out", self.export),
+            ("模型训练", "chart", self.open_training),
             ("存储", "settings", lambda: storage_options(self)),
         ):
+            if fn == self.open_training and getattr(sys, "frozen", False):
+                if not find_spec("training_view") or not Path(sys.executable).with_name("local_train.py").is_file():
+                    continue
             b = action(nav, text, self.guard(fn), "nav")
             b.setIcon(G.QIcon(symbol(icon, "#2e5b8b", 16)))
         band = W.QFrame()
@@ -896,6 +904,12 @@ class SampleDialog(W.QDialog):
         if task.error:
             W.QMessageBox.warning(self, "任务失败", task.error)
         elif "目录 " in task.result:
+            root = Path(task.result.split("目录 ", 1)[1])
+            if (root / "train").is_dir():
+                kind = "OBB" if (root / "data.yaml").is_file() else "CLS"
+                self.datasets[kind] = str(root)
+                if self.training and not self.training.running and self.training.mode == kind:
+                    self.training.fields["data"].setText(str(root))
             W.QMessageBox.information(self, "导出完成", task.result)
         task.deleteLater()
         self.guard(self.refresh)()
@@ -917,7 +931,21 @@ class SampleDialog(W.QDialog):
             self.task.requestInterruption()
         self.queue.clear()
 
+    def open_training(self):
+        from training_view import TrainingDialog
+        if self.training is None or (not self.training.running and self.training.mode != self.mode):
+            if self.training is not None:
+                self.training.deleteLater()
+            self.training = TrainingDialog(self, self.mode, self.datasets.get(self.mode, ""))
+        self.training.showNormal()
+        self.training.raise_()
+        self.training.activateWindow()
+
     def reject(self):
+        if self.training and self.training.running:
+            self.open_training()
+            self.tip.setText("请先停止或等待模型训练完成。")
+            return
         if self.task:
             self.tip.setText("请先取消或等待后台任务结束。")
             return

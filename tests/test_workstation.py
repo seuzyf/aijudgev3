@@ -134,6 +134,44 @@ class WorkstationTest(unittest.TestCase):
         self.win.motion_settings.sync()
         self.assertIn('motion=false', Path('interface.ini').read_text())
 
+    def test_sync_settings_and_background(self):
+        w = self.win
+        dest = Path.cwd() / '回传'
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(cfg, cancel):
+            entered.set()
+            release.wait(3)
+            return 'ok'
+
+        def enable():
+            d = self.app.activeModalWidget()
+            d.pages.setCurrentIndex(1)
+            d.sync_enabled.setChecked(True)
+            d.sync_path.setText(str(dest))
+            d.unit.setCurrentText('分钟')
+            d.every.setValue(15)
+            d.save_button.click()
+
+        with patch('station_sync.transfer', side_effect=slow):
+            try:
+                QtCore.QTimer.singleShot(0, enable)
+                w.actionSettings.trigger()
+                self.wait(entered.is_set)
+                cfg = main.station_sync.settings()
+                self.assertEqual(cfg['path'], str(dest))
+                self.assertEqual((cfg['every'],cfg['unit']), (15, '分钟'))
+                self.assertTrue(cfg['enabled'])
+                dialog = main.SettingsDialog(w)
+                self.assertFalse(dialog.send_now.isEnabled())
+                dialog.sync_enabled.setChecked(False)
+                dialog.reject()
+                self.assertTrue(w.transfer.cfg['enabled'])
+            finally:
+                release.set()
+                w.transfer.stop()
+                w.transfer.worker.join(2)
+
     def test_cancel_pending_check_ignores_late_success(self):
         block = threading.Event()
         entered = threading.Event()

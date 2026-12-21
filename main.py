@@ -1,6 +1,7 @@
 import logging
 logger = logging.getLogger("aoi." + __name__)
 import multiprocessing
+import station_sync
 import os
 import re
 import sys
@@ -139,7 +140,15 @@ class SettingsDialog(QDialog):
         heading.addWidget(self.motion_toggle)
         layout.addLayout(heading)
         card, body = panel()
-        layout.addWidget(card)
+        self.pages = QtWidgets.QTabWidget()
+        self.pages.setStyleSheet("""
+            QTabWidget::pane {border:none;}
+            QTabBar::tab {background:#e3eaf2;color:#415b75;padding:9px 25px;margin-right:4px;border-radius:5px;}
+            QTabBar::tab:selected {background:#195ab4;color:white;font-weight:bold;}
+        """)
+        layout.addWidget(self.pages)
+        self.pages.addTab(card, '复判参数')
+        self.setup_transfer(parent.transfer)
         form = QFormLayout()
         body.addLayout(form)
         form.setSpacing(14)
@@ -194,7 +203,7 @@ class SettingsDialog(QDialog):
         self.auto_start_combo.setCurrentIndex(int(parent.autoStart))
         form.addRow('开机自启', self.auto_start_combo)
         actions = QHBoxLayout()
-        actions.addWidget(label('设备和路径修改将在下次启动复判时生效。'), 1)
+        actions.addWidget(label('回传设置保存后生效。复判路径下次启动时生效。'), 1)
         for title, role, slot in [('取消', '', self.reject), ('保存设置', 'primary', self.accept)]:
             control = button(title, role)
             control.setAutoDefault(False)
@@ -207,6 +216,74 @@ class SettingsDialog(QDialog):
         self.ok_range_combo.editTextChanged.connect(self.validate_range)
         self.device_combo.currentTextChanged.connect(self.validate_range)
         self.validate_range()
+
+    def setup_transfer(self, service):
+        self.service = service
+        cfg = service.cfg
+        card, body = panel()
+        self.pages.addTab(card, '数据回传')
+        self.sync_enabled = QtWidgets.QCheckBox('自动回传至产线服务器')
+        self.sync_enabled.setChecked(cfg['enabled'])
+        body.addWidget(self.sync_enabled)
+        form = QFormLayout()
+        form.setSpacing(12)
+        body.addLayout(form)
+        row = QHBoxLayout()
+        self.sync_path = QLineEdit(cfg['path'])
+        self.sync_path.setPlaceholderText(r'例如 \\server\AOI共享\复判数据')
+        row.addWidget(self.sync_path)
+        browse = button('浏览')
+        browse.setAutoDefault(False)
+        browse.clicked.connect(lambda: self.choose_folder(self.sync_path))
+        row.addWidget(browse)
+        form.addRow('回传路径', row)
+        row = QHBoxLayout()
+        row.addWidget(label('每'))
+        self.every = QtWidgets.QSpinBox()
+        self.every.setRange(1, 999)
+        self.every.setValue(cfg['every'])
+        self.unit = DropDown()
+        self.unit.addItems(list(station_sync.UNITS))
+        self.unit.setCurrentText(cfg['unit'])
+        row.addWidget(self.every)
+        row.addWidget(self.unit)
+        row.addWidget(label('同步一次'))
+        row.addStretch()
+        form.addRow('同步频率', row)
+        note = label('首次回传全部本机复判历史及当前工作台样本库（含导入原图、条码、人工标注和复测记录），后续只传增量。请使用授权共享目录。不会删除本机文件。')
+        note.setWordWrap(True)
+        body.addWidget(note)
+        body.addStretch()
+        row = QHBoxLayout()
+        body.addLayout(row)
+        self.sync_status = label('')
+        self.sync_status.setWordWrap(True)
+        row.addWidget(self.sync_status, 1)
+        self.send_now = button('立即回传')
+        self.send_now.setAutoDefault(False)
+        self.send_now.clicked.connect(self.manual_sync)
+        row.addWidget(self.send_now)
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.update_transfer)
+        self.poll.start(1000)
+        self.update_transfer()
+
+    def sync_config(self):
+        return dict(self.service.cfg, enabled=self.sync_enabled.isChecked(),
+                    path=self.sync_path.text().strip(), every=self.every.value(), unit=self.unit.currentText())
+
+    def update_transfer(self):
+        saved = self.sync_config() == self.service.cfg
+        status = self.service.status if saved else '请先保存新的回传设置'
+        self.sync_status.setText(status[:110])
+        self.sync_status.setToolTip(status)
+        self.send_now.setEnabled(saved and self.service.cfg['enabled'] and
+                                 status not in ('等待回传', '正在回传…'))
+
+    def manual_sync(self):
+        if self.sync_config() == self.service.cfg and self.service.cfg['enabled']:
+            self.service.wake.set()
+            self.send_now.setEnabled(False)
 
     def update_collection(self, device):
         self.result_caption.setText("XML 路径" if device == "奔创SMT" else "结果路径")
@@ -245,6 +322,14 @@ class SettingsDialog(QDialog):
         return valid
 
     def accept(self):
+        try:
+            station_sync.validate(self.sync_config())
+        except ValueError as exc:
+            self.pages.setCurrentIndex(1)
+            self.sync_path.setFocus()
+            self.sync_status.setText(str(exc))
+            QMessageBox.warning(self, '数据回传', str(exc))
+            return
         if self.validate_range():
             super().accept()
         else:
@@ -289,6 +374,8 @@ class PyQtMainEntry(QMainWindow, Ui_mainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_log)
         self.timer.start(200)
+        self.transfer = station_sync.SyncService()
+        self.destroyed.connect(self.transfer.stop)
         self.configFilePath = 'config.txt'
         if not os.path.exists(self.configFilePath):
             self.saveConfig()
@@ -601,6 +688,7 @@ class PyQtMainEntry(QMainWindow, Ui_mainWindow):
             if self.worker:
                 self.worker.close()
                 self.worker = None
+            self.transfer.stop()
             logger.debug('软件退出')
             self.tray_icon.hide()
             QApplication.instance().quit()
@@ -717,6 +805,13 @@ class PyQtMainEntry(QMainWindow, Ui_mainWindow):
                 self.imagePath, self.resPath, self.okRange, self.collect, self.device = previous
                 dialog.deleteLater()
                 return
+            cfg = dialog.sync_config()
+            if cfg != self.transfer.cfg:
+                try:
+                    station_sync.save_json(station_sync.CONFIG, cfg)
+                    self.transfer.apply(cfg)
+                except OSError as exc:
+                    QMessageBox.warning(self, '数据回传', f'回传设置保存失败，仍使用原配置。{exc}')
             self.actionMotion.setChecked(dialog.motion_toggle.isChecked())
             if self.worker:
                 # 正在使用的设备与路径仍然显示旧值，直到下一次启动。
