@@ -1,0 +1,1860 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AOI 视觉模型训练控制台</title>
+  <style>
+    :root {
+      --color-parchment: #f3f1ed;
+      --color-pure-white: #ffffff;
+      --color-ink-black: #181011;
+      --color-charcoal: #222222;
+      --color-aubergine-black: #302023;
+      --color-ash: #aaaaaa;
+      --color-dim: #666666;
+      --color-bone: #d8d4d4;
+      --font-sans: "ABCfavorit Book", "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      --radius-card: 4px;
+      --radius-pill: 100px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--color-parchment);
+      color: var(--color-ink-black);
+      font-family: var(--font-sans);
+      font-weight: 400;
+      font-size: 14px;
+      line-height: 1.5;
+      font-feature-settings: "ss04" on, "ss11" on;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    /* 顶部导航栏：无填充，底部分割线 Bone */
+    .topbar {
+      border-bottom: 1px solid var(--color-bone);
+      background: var(--color-parchment);
+    }
+    .topbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      height: 64px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 400;
+      color: var(--color-ink-black);
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .brand-diamond {
+      width: 9px;
+      height: 9px;
+      background: var(--color-ink-black);
+      transform: rotate(45deg);
+      flex-shrink: 0;
+    }
+
+    .top-nav {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .top-nav-link {
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--color-dim);
+      cursor: pointer;
+      padding: 6px 0;
+      border-bottom: 1px solid transparent;
+      transition: color .15s, border-color .15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .top-nav-link:hover { color: var(--color-ink-black); }
+    .top-nav-link.active {
+      color: var(--color-ink-black);
+      font-weight: 700;
+      border-bottom-color: var(--color-ink-black);
+    }
+
+    .top-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    /* 大写追踪标签 */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--color-pure-white);
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--color-ink-black);
+      letter-spacing: 0.10em;
+      
+      white-space: nowrap;
+    }
+    .tag-dark {
+      background: var(--color-aubergine-black);
+      border-color: var(--color-aubergine-black);
+      color: var(--color-pure-white);
+    }
+    .tag-clickable { cursor: pointer; }
+    .tag-clickable:hover { border-color: var(--color-ink-black); }
+
+    /* 按钮体系：Pill CTA (100px) 与 Square Outlined (4px) */
+    .btn-pill {
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--color-ink-black);
+      background: transparent;
+      color: var(--color-ink-black);
+      padding: 8px 20px;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 400;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background .15s, color .15s;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .btn-pill:hover {
+      background: var(--color-ink-black);
+      color: var(--color-pure-white);
+    }
+    .btn-pill.solid {
+      background: var(--color-ink-black);
+      color: var(--color-pure-white);
+    }
+    .btn-pill.solid:hover {
+      background: var(--color-aubergine-black);
+    }
+    .btn-sq {
+      border-radius: var(--radius-card);
+      border: 1px solid var(--color-ink-black);
+      background: var(--color-pure-white);
+      color: var(--color-ink-black);
+      padding: 5px 14px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 400;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background .15s, color .15s;
+    }
+    .btn-sq:hover {
+      background: var(--color-ink-black);
+      color: var(--color-pure-white);
+    }
+    .btn-sq.subtle {
+      border-color: var(--color-bone);
+      color: var(--color-charcoal);
+    }
+    .btn-sq.subtle:hover {
+      border-color: var(--color-ink-black);
+      background: var(--color-pure-white);
+      color: var(--color-ink-black);
+    }
+    .btn-pill:disabled, .btn-sq:disabled { opacity: .4; cursor: not-allowed; }
+
+    /* 页面容器 */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 40px 24px 64px;
+    }
+    .page { display: none; }
+    .page.active { display: block; }
+
+    /* Hero / Section Header */
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 32px;
+      flex-wrap: wrap;
+    }
+    .intro-line {
+      font-size: 20px;
+      font-weight: 400;
+      color: var(--color-dim);
+      line-height: 1.4;
+      margin-bottom: 4px;
+    }
+    .display-title {
+      font-size: 32px;
+      font-weight: 400;
+      color: var(--color-ink-black);
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    /* 二级菜单 Tabs */
+    .sub-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--color-bone);
+      margin-bottom: 24px;
+      padding-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .sub-tab {
+      border-radius: var(--radius-card);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--color-dim);
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 400;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+    }
+    .sub-tab:hover { color: var(--color-ink-black); }
+    .sub-tab.active {
+      background: var(--color-pure-white);
+      border-color: var(--color-ink-black);
+      color: var(--color-ink-black);
+      font-weight: 700;
+    }
+
+    /* 卡片：Pure White，4px 圆角，1px Bone 边框，无阴影 */
+    .card {
+      background: var(--color-pure-white);
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      padding: 24px;
+      margin-bottom: 24px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--color-bone);
+      flex-wrap: wrap;
+    }
+    .card-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--color-ink-black);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* 3x3 菱形点阵图标 */
+    .diamond-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 5px);
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .diamond-grid i {
+      display: block;
+      width: 5px;
+      height: 5px;
+      background: var(--color-ink-black);
+      transform: rotate(45deg);
+    }
+    .diamond-grid i.m { background: var(--color-ash); }
+    .diamond-grid.inv i { background: var(--color-pure-white); }
+    .diamond-grid.inv i.m { background: var(--color-ash); }
+
+    /* 全宽茄黑反转区块 (Aubergine Inversion Band) */
+    .dark-band {
+      background: var(--color-aubergine-black);
+      color: var(--color-pure-white);
+      padding: 36px 0;
+      margin: 32px 0;
+    }
+    .dark-band-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    .dark-band .tag {
+      background: var(--color-pure-white);
+      color: var(--color-ink-black);
+      border-color: var(--color-pure-white);
+    }
+    .dark-band-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 24px;
+      margin-top: 20px;
+    }
+    @media (max-width: 860px) { .dark-band-row { grid-template-columns: repeat(2, 1fr); } }
+    .dark-stat {
+      border-top: 1px solid rgba(24, 16, 17, 0.45);
+      padding-top: 16px;
+    }
+    .dark-stat-k { font-size: 12px; color: var(--color-ash); letter-spacing: 0.08em;  }
+    .dark-stat-v { font-size: 28px; font-weight: 700; color: var(--color-pure-white); letter-spacing: -0.02em; margin-top: 4px; }
+
+    /* 网格与表单 */
+    .grid { display: grid; gap: 16px; }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 900px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } }
+
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label {
+      font-size: 12px;
+      color: var(--color-dim);
+      letter-spacing: 0.04em;
+    }
+    .field-row { display: flex; gap: 8px; align-items: center; }
+
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      background: var(--color-parchment);
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      color: var(--color-ink-black);
+      padding: 8px 10px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: var(--color-ink-black);
+      background: var(--color-pure-white);
+    }
+
+    /* 粒度选择卡 */
+    .option-card {
+      border: 1px solid var(--color-bone);
+      background: var(--color-parchment);
+      border-radius: var(--radius-card);
+      padding: 14px 16px;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .option-card:hover { border-color: var(--color-ink-black); }
+    .option-card.active {
+      background: var(--color-pure-white);
+      border-color: var(--color-ink-black);
+      box-shadow: inset 0 0 0 1px var(--color-ink-black);
+    }
+    .option-card-title { font-size: 14px; font-weight: 700; color: var(--color-ink-black); margin-bottom: 4px; }
+    .option-card-desc { font-size: 12px; color: var(--color-dim); line-height: 1.45; }
+
+    /* 开关 */
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      padding: 10px 14px;
+      background: var(--color-parchment);
+    }
+    .switch { position: relative; display: inline-block; width: 38px; height: 20px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0; background: var(--color-bone);
+      border-radius: 100px; transition: .2s;
+    }
+    .slider:before {
+      position: absolute; content: ""; height: 14px; width: 14px; left: 3px; bottom: 3px;
+      background: var(--color-pure-white); border-radius: 50%; transition: .2s;
+    }
+    .switch input:checked + .slider { background: var(--color-ink-black); }
+    .switch input:checked + .slider:before { transform: translateX(18px); }
+
+    /* 折叠高级配置 (二级收纳) */
+    details.adv-panel {
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      background: var(--color-pure-white);
+      margin-bottom: 24px;
+    }
+    details.adv-panel summary {
+      padding: 14px 20px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--color-ink-black);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details.adv-panel summary::-webkit-details-marker { display: none; }
+    details.adv-panel[open] summary { border-bottom: 1px solid var(--color-bone); }
+    .adv-body { padding: 20px; }
+
+    /* 上传框：线框图纸风 */
+    .upload-wireframe {
+      border: 1px dashed var(--color-ink-black);
+      border-radius: var(--radius-card);
+      background: var(--color-parchment);
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    /* 表格 */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid var(--color-bone); text-align: left; }
+    th {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--color-dim);
+      letter-spacing: 0.06em;
+      
+    }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: var(--color-parchment);
+      padding: 1px 5px;
+      border-radius: 3px;
+      border: 1px solid var(--color-bone);
+    }
+
+    /* 提示卡 */
+    .notice {
+      border: 1px solid var(--color-bone);
+      border-left: 3px solid var(--color-ink-black);
+      border-radius: var(--radius-card);
+      background: var(--color-parchment);
+      padding: 10px 14px;
+      font-size: 13px;
+      color: var(--color-charcoal);
+      margin-bottom: 14px;
+    }
+
+    /* 监控与记录 */
+    .monitor-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; }
+    @media (max-width: 960px) { .monitor-grid { grid-template-columns: 1fr; } }
+    .run-row {
+      padding: 12px;
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      background: var(--color-parchment);
+      cursor: pointer;
+      margin-bottom: 8px;
+    }
+    .run-row:hover { border-color: var(--color-ink-black); }
+    .run-row.active {
+      background: var(--color-pure-white);
+      border-color: var(--color-ink-black);
+      box-shadow: inset 0 0 0 1px var(--color-ink-black);
+    }
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      background: var(--color-parchment);
+      border: 1px solid var(--color-bone);
+      border-radius: 2px;
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    .progress-fill { height: 100%; background: var(--color-ink-black); transition: width .25s; }
+    .log-box {
+      background: var(--color-aubergine-black);
+      color: var(--color-parchment);
+      border-radius: var(--radius-card);
+      padding: 14px;
+      height: 280px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .chart-box {
+      border: 1px solid var(--color-bone);
+      border-radius: var(--radius-card);
+      padding: 12px;
+      background: var(--color-parchment);
+    }
+
+    /* 弹窗 */
+    .modal-mask {
+      position: fixed; inset: 0; background: rgba(24,16,17,.55);
+      display: none; align-items: center; justify-content: center; z-index: 99;
+    }
+    .modal-mask.open { display: flex; }
+    .modal {
+      width: 600px; max-width: 92vw; max-height: 80vh;
+      background: var(--color-pure-white); border: 1px solid var(--color-ink-black);
+      border-radius: var(--radius-card); display: flex; flex-direction: column;
+    }
+    .modal-head {
+      padding: 14px 18px; border-bottom: 1px solid var(--color-bone);
+      display: flex; justify-content: space-between; align-items: center; font-weight: 700;
+    }
+    .modal-body { padding: 16px 18px; overflow-y: auto; flex: 1; }
+    .modal-foot {
+      padding: 12px 18px; border-top: 1px solid var(--color-bone);
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+    .fs-entry {
+      padding: 8px 10px; border-bottom: 1px solid var(--color-bone); cursor: pointer;
+      display: flex; align-items: center; gap: 10px; font-size: 13px;
+    }
+    .fs-entry:hover { background: var(--color-parchment); }
+
+    .toast {
+      position: fixed; bottom: 24px; right: 24px; z-index: 120;
+      padding: 10px 16px; border-radius: var(--radius-card);
+      background: var(--color-ink-black); color: var(--color-pure-white);
+      font-size: 13px; display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部极简导航栏 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-diamond"></span>
+        <span>AOI 视觉训练控制台</span>
+      </div>
+
+      <nav class="top-nav">
+        <div class="top-nav-link active" data-page="train" onclick="switchMainPage('train')">训练工作台</div>
+        <div class="top-nav-link" data-page="runs" onclick="switchMainPage('runs')">
+          监控与记录 <span class="tag tag-dark" id="runningPill" style="display:none;">0</span>
+        </div>
+        <div class="top-nav-link" data-page="assets" onclick="switchMainPage('assets')">模型与资产</div>
+      </nav>
+
+      <div class="top-meta" id="sysMeta">
+        <span class="tag">环境检测中</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 1. 训练工作台 (一级菜单) ==================== -->
+  <section class="page active" id="page-train">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="intro-line">统一配置、训练与模型导出流水线</div>
+          <h1 class="display-title">模型训练与配置工作台</h1>
+        </div>
+        <div class="field-row" id="trainHeaderActions">
+          <button class="btn-pill" onclick="scanCurrentDataset()">预检数据结构</button>
+          <button class="btn-pill solid" onclick="startCurrentTraining()">启动训练任务</button>
+        </div>
+      </div>
+
+      <!-- 二级菜单：切换 ViT 分类 / YOLO-OBB -->
+      <div class="sub-tabs">
+        <button class="sub-tab active" id="tab-btn-cls" onclick="switchTrainTab('cls')">01 / 缺陷二分类训练 (ViT 多任务)</button>
+        <button class="sub-tab" id="tab-btn-obb" onclick="switchTrainTab('obb')">02 / 旋转框 4 方向极性检测 (YOLO-OBB)</button>
+      </div>
+
+      <!-- ---------- 二级视图 A：ViT 缺陷分类 ---------- -->
+      <div id="train-pane-cls">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="diamond-grid"><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i></span>
+              <span>产出粒度与格式策略</span>
+            </div>
+            <span class="tag">缺陷二分类</span>
+          </div>
+
+          <div class="grid grid-3" style="margin-bottom:16px;">
+            <div class="option-card active" id="mode-per_group" onclick="setClsExportMode('per_group')">
+              <div class="option-card-title">按大类分别训练导出</div>
+              <div class="option-card-desc">导出到 <code>CHIP类 / Diode / Others</code> 级别（自动跳过空目录如 IC类）。</div>
+            </div>
+            <div class="option-card" id="mode-per_component" onclick="setClsExportMode('per_component')">
+              <div class="option-card-title">按元器件分别训练导出</div>
+              <div class="option-card-desc">导出到 <code>焊前电容 / 焊前电感 / 焊前LED</code> 级别，支持勾选指定器件。</div>
+            </div>
+            <div class="option-card" id="mode-merged" onclick="setClsExportMode('merged')">
+              <div class="option-card-title">整合为单个统一模型</div>
+              <div class="option-card-desc">全部大类与元器件合并训练为 1 个通用模型文件。</div>
+            </div>
+          </div>
+
+          <div class="grid" style="grid-template-columns: repeat(5, minmax(0, 1fr));">
+            <div class="field">
+              <label>产出文件格式</label>
+              <select id="cls_output_format">
+                <option value="both" selected>同时生成 .pth + .onnx</option>
+                <option value="onnx">仅生成 .onnx 模型</option>
+                <option value="pth">仅生成 .pth 权重</option>
+              </select>
+            </div>
+            <div class="field"><label>训练轮数</label><input type="number" id="cls_epochs" value="100" /></div>
+            <div class="field"><label>早停轮次</label><input type="number" id="cls_patience" value="12" min="1" /></div>
+            <div class="field"><label>批次大小 (Batch)</label><input type="number" id="cls_batch_size" value="32" /></div>
+            <div class="field"><label>最大并行进程数</label><input type="number" id="cls_max_workers" value="4" /></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="diamond-grid"><i></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i></i></span>
+              <span>样本目录与远程上传</span>
+            </div>
+            <select id="cls_uploaded_select" style="width:240px;" onchange="pickUploadedDataset(this.value)">
+              <option value="">-- 快速选用已上传数据集 --</option>
+            </select>
+          </div>
+
+          <div class="upload-wireframe">
+            <div style="flex:1;min-width:240px;">
+              <div style="font-weight:700;font-size:14px;">从本地电脑上传整棵样本文件夹（保留 CHIP类/焊前电容-NG 等全部层级）</div>
+              <div style="font-size:12px;color:var(--color-dim);">同事通过局域网访问时可直接选择本地文件夹分批上传，或上传 .zip 压缩包自动解压。</div>
+            </div>
+            <div class="field-row">
+              <input type="text" id="upload_ds_name" placeholder="数据集名称(默认取目录名)" style="width:180px;background:#fff;" />
+              <input type="file" id="folderUploadInput" webkitdirectory directory multiple style="display:none;" onchange="handleFolderUpload(this.files)" />
+              <input type="file" id="zipUploadInput" accept=".zip" style="display:none;" onchange="handleZipUpload(this.files[0])" />
+              <button class="btn-sq" onclick="document.getElementById('folderUploadInput').click()">上传文件夹</button>
+              <button class="btn-sq subtle" onclick="document.getElementById('zipUploadInput').click()">上传 ZIP</button>
+            </div>
+          </div>
+
+          <div id="uploadProgressBox" style="display:none;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <span id="uploadProgressText">准备上传...</span>
+              <span id="uploadProgressPct">0%</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="uploadProgressBar" style="width:0%"></div></div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="field">
+              <label>数据目录（仅限 data 内）</label>
+              <div class="field-row">
+                <input type="text" id="cls_data_dir" value="data" />
+                <button class="btn-sq subtle" onclick="openFsModal('cls_data_dir', true)">浏览</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>预训练主干权重（留空则随机初始化）</label>
+              <div class="field-row">
+                <input type="text" id="cls_weight_path" value="./vit.pth" />
+                <button class="btn-sq subtle" onclick="openFsModal('cls_weight_path', false, ['.pth','.pt','.safetensors'])">选择</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="clsScanResult" style="margin-top:16px;"></div>
+        </div>
+
+        <!-- 二级折叠面板：高级参数与难例增量 -->
+        <details class="adv-panel">
+          <summary>
+            <span>高级训练参数、难例增量规则与 ONNX 导出设置</span>
+            <span class="tag">展开 / 收起</span>
+          </summary>
+          <div class="adv-body">
+            <div class="switch-row" style="margin-bottom:16px;">
+              <div>
+                <div style="font-weight:700;font-size:13px;">启用难例增量模式（免改后缀 + 跳过辅助头 + 可控加权）</div>
+                <div style="font-size:12px;color:var(--color-dim);">自动识别“过杀/漏杀/着重注意”目录；关闭则仅识别标准 ng/ok 与 -NG/-OK 目录。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cls_enable_hard" checked onchange="toggleHardPanel()" /><span class="slider"></span></label>
+            </div>
+            <div id="hardConfigPanel" class="grid grid-4" style="margin-bottom:16px;">
+              <div class="field"><label>难例 OK 关键词</label><input type="text" id="cls_hard_ok_kw" value="过杀,判定为良品" /></div>
+              <div class="field"><label>难例 NG 关键词</label><input type="text" id="cls_hard_ng_kw" value="漏杀,判定为不良,着重注意" /></div>
+              <div class="field"><label>漏杀 NG 采样倍率</label><input type="number" step="0.5" id="cls_hard_ng_boost" value="3.0" /></div>
+              <div class="field"><label>过杀 OK 采样倍率</label><input type="number" step="0.5" id="cls_hard_ok_boost" value="2.0" /></div>
+            </div>
+            <div class="grid grid-4" style="margin-bottom:16px;">
+              <div class="field"><label>主干网络结构</label><input type="text" id="cls_model_name" value="vit_tiny_patch16_224" /></div>
+              <div class="field"><label>输入分辨率</label><input type="number" id="cls_img_size" value="224" /></div>
+              <div class="field"><label>初始学习率</label><input type="number" step="0.00001" id="cls_lr" value="0.00015" /></div>
+              <div class="field"><label>验证集比例</label><input type="number" step="0.05" id="cls_val_ratio" value="0.2" /></div>
+              <div class="field"><label>单批 NG 采样占比</label><input type="number" step="0.05" id="cls_ng_ratio" value="0.35" /></div>
+              <div class="field"><label>NG 损失权重</label><input type="number" step="0.1" id="cls_ng_weight" value="2.5" /></div>
+              <div class="field"><label>聚焦系数 Gamma</label><input type="number" step="0.1" id="cls_focal_gamma" value="2.0" /></div>
+              <div class="field"><label>辅助头权重</label><input type="number" step="0.05" id="cls_aux_weight" value="0.3" /></div>
+              <div class="field"><label>OK 检出率红线</label><input type="number" step="0.01" id="cls_min_ok_recall" value="0.85" /></div>
+              <div class="field"><label>导出文件名前缀</label><input type="text" id="cls_onnx_prefix" value="benchuang_cls" /></div>
+              <div class="field"><label>ONNX 算子版本</label><input type="number" id="cls_onnx_opset" value="14" /></div>
+            </div>
+            <div class="grid grid-3">
+              <div class="field"><label>权重保存目录（默认按任务隔离）</label><input type="text" id="cls_save_dir" value="./checkpoints" /></div>
+              <div class="field"><label>ONNX 目录（默认按任务隔离）</label><input type="text" id="cls_onnx_dir" value="./model" /></div>
+              <div class="switch-row" style="margin-top:18px;">
+                <span style="font-size:13px;font-weight:700;">启用动态批次 (Dynamic Batch)</span>
+                <label class="switch"><input type="checkbox" id="cls_onnx_dynamic" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+            <input type="hidden" id="cls_seed" value="42" />
+          </div>
+        </details>
+      </div>
+
+      <!-- ---------- 二级视图 B：YOLO-OBB ---------- -->
+      <div id="train-pane-obb" style="display:none;">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="diamond-grid"><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i></span>
+              <span>断点续训与样本目录</span>
+            </div>
+            <span class="tag">旋转框检测</span>
+          </div>
+
+          <div class="grid grid-2" style="margin-bottom:16px;">
+            <div class="switch-row">
+              <div>
+                <div style="font-weight:700;font-size:13px;">自动断点续训</div>
+                <div style="font-size:12px;color:var(--color-dim);">检测到未完成的 last.pt 时直接续训，保留原数据集。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="obb_auto_resume" checked /><span class="slider"></span></label>
+            </div>
+            <div class="switch-row">
+              <div>
+                <div style="font-weight:700;font-size:13px;">强制清空从头重训</div>
+                <div style="font-size:12px;color:var(--color-dim);">忽略历史断点，重新划分数据集从 Epoch 1 开始。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="obb_force_restart" /><span class="slider"></span></label>
+            </div>
+          </div>
+
+          <div class="grid grid-2" style="margin-bottom:16px;">
+            <div class="field">
+              <label>正样本数据目录（含 labels-器件-角度）</label>
+              <div class="field-row">
+                <input type="text" id="obb_root_dir" value="data" />
+                <button class="btn-sq subtle" onclick="openFsModal('obb_root_dir', true)">浏览</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>额外背景负样本检索目录（逗号分隔）</label>
+              <input type="text" id="obb_bg_roots" value="data" />
+            </div>
+          </div>
+
+          <div class="grid" style="grid-template-columns: repeat(5, minmax(0, 1fr));">
+            <div class="field"><label>基础模型</label><input type="text" id="obb_model_name" value="yolo26l-obb.pt" /></div>
+            <div class="field"><label>输入分辨率</label><input type="number" id="obb_img_size" value="1024" /></div>
+            <div class="field"><label>训练轮数</label><input type="number" id="obb_epochs" value="500" /></div>
+            <div class="field"><label>早停轮次</label><input type="number" id="obb_patience" value="30" min="1" /></div>
+            <div class="field"><label>批次大小 (Batch)</label><input type="number" id="obb_batch_size" value="16" /></div>
+          </div>
+
+          <div id="obbScanResult" style="margin-top:16px;"></div>
+        </div>
+
+        <details class="adv-panel">
+          <summary>
+            <span>极性手性保护增强、损失权重与 ONNX 导出设置</span>
+            <span class="tag">展开 / 收起</span>
+          </summary>
+          <div class="adv-body">
+            <div class="notice">极性保护提醒：左右翻转与上下翻转必须保持 0.0，否则会破坏 0°/180° 与 90°/270° 管脚极性。</div>
+            <div class="grid grid-4" style="margin-bottom:16px;">
+              <div class="field"><label>项目名称</label><input type="text" id="obb_project_name" value="obb_detection" /></div>
+              <div class="field"><label>中间数据集目录</label><input type="text" id="obb_output_dir" value="obb_dataset" /></div>
+              <div class="field"><label>训练集比例</label><input type="number" step="0.05" id="obb_train_ratio" value="0.8" /></div>
+              <div class="field"><label>优化器</label><select id="obb_optimizer"><option value="SGD" selected>SGD</option><option value="AdamW">AdamW</option></select></div>
+              <div class="field"><label>初始学习率</label><input type="number" step="0.001" id="obb_lr0" value="0.01" /></div>
+              <div class="field"><label>末期学习率系数</label><input type="number" step="0.001" id="obb_lrf" value="0.01" /></div>
+              <div class="field"><label>数据加载线程数</label><input type="number" id="obb_workers" value="8" /></div>
+              <div class="field"><label>分类损失权重</label><input type="number" step="0.1" id="obb_cls_w" value="1.2" /></div>
+              <div class="field"><label>检测框损失权重</label><input type="number" step="0.5" id="obb_box_w" value="7.5" /></div>
+              <div class="field"><label>分布焦点损失权重</label><input type="number" step="0.1" id="obb_dfl_w" value="1.5" /></div>
+              <div class="field"><label>背景图比例上限</label><input type="number" step="0.1" id="obb_max_bg_ratio" placeholder="不限制" /></div>
+              <div class="field"><label>左右翻转概率</label><input type="number" step="0.1" id="obb_fliplr" value="0.0" /></div>
+              <div class="field"><label>上下翻转概率</label><input type="number" step="0.1" id="obb_flipud" value="0.0" /></div>
+              <div class="field"><label>在线旋转角度</label><input type="number" id="obb_degrees" value="30" /></div>
+              <div class="field"><label>随机缩放幅度</label><input type="number" step="0.05" id="obb_scale" value="0.2" /></div>
+              <div class="field"><label>马赛克增强概率</label><input type="number" step="0.1" id="obb_mosaic" value="0.5" /></div>
+              <div class="field"><label>末期关闭马赛克轮数</label><input type="number" id="obb_close_mosaic" value="30" /></div>
+              <div class="field"><label>ONNX 输出目录</label><input type="text" id="obb_onnx_dir" value="./model" /></div>
+              <div class="field"><label>ONNX 文件名</label><input type="text" id="obb_onnx_name" value="benchuang.onnx" /></div>
+            </div>
+            <div class="grid grid-3">
+              <div class="field"><label>ONNX 算子版本</label><input type="number" id="obb_onnx_opset" value="12" /></div>
+              <div class="switch-row" style="margin-top:18px;">
+                <span style="font-size:13px;font-weight:700;">启用动态批次</span>
+                <label class="switch"><input type="checkbox" id="obb_onnx_dynamic" checked /><span class="slider"></span></label>
+              </div>
+              <div class="switch-row" style="margin-top:18px;">
+                <span style="font-size:13px;font-weight:700;">开启 ONNX 图简化</span>
+                <label class="switch"><input type="checkbox" id="obb_onnx_simplify" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 2. 监控与记录 (一级菜单) ==================== -->
+  <section class="page" id="page-runs">
+    <div class="dark-band" style="margin-top:0;">
+      <div class="dark-band-inner">
+        <span class="tag">任务运行概览</span>
+        <div class="dark-band-row" id="runsSummaryStats">
+          <div class="dark-stat"><div class="dark-stat-k">历史总任务</div><div class="dark-stat-v" id="statTotalRuns">0</div></div>
+          <div class="dark-stat"><div class="dark-stat-k">正在运行</div><div class="dark-stat-v" id="statRunningRuns">0</div></div>
+          <div class="dark-stat"><div class="dark-stat-k">已完成</div><div class="dark-stat-v" id="statDoneRuns">0</div></div>
+          <div class="dark-stat"><div class="dark-stat-k">记录存储方式</div><div class="dark-stat-v" style="font-size:20px;padding-top:6px;">本地持久化</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container" style="padding-top:16px;">
+      <div class="section-head" style="margin-bottom:20px;">
+        <div>
+          <div class="intro-line">实时训练进度、曲线与历史档案</div>
+          <h2 class="display-title" style="font-size:28px;">训练记录与实时监控</h2>
+        </div>
+        <button class="btn-pill" onclick="refreshJobs()">刷新记录</button>
+      </div>
+
+      <div class="monitor-grid">
+        <div class="card" style="height:fit-content;">
+          <div class="card-head">
+            <div class="card-title"><span>记录列表</span></div>
+            <span class="tag">历史记录</span>
+          </div>
+          <div id="jobListBox"></div>
+        </div>
+        <div id="jobDetailPane">
+          <div class="card" style="text-align:center;color:var(--color-dim);padding:48px 20px;">
+            请从左侧选择一条训练记录查看曲线、日志与下载产物。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. 模型与资产 (一级菜单 + 二级菜单) ==================== -->
+  <section class="page" id="page-assets">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="intro-line">本地存储、格式转换与批量下载</div>
+          <h1 class="display-title">模型仓库、转换导出与数据集</h1>
+        </div>
+        <button class="btn-pill" onclick="refreshAssetsAll()">刷新仓库</button>
+      </div>
+
+      <!-- 二级菜单 -->
+      <div class="sub-tabs">
+        <button class="sub-tab active" id="tab-btn-models" onclick="switchAssetTab('models')">01 / 模型文件仓库（.pth / .onnx 下载）</button>
+        <button class="sub-tab" id="tab-btn-export" onclick="switchAssetTab('export')">02 / 权重独立转导出（.pth 转 .onnx）</button>
+        <button class="sub-tab" id="tab-btn-datasets" onclick="switchAssetTab('datasets')">03 / 已上传数据集管理</button>
+      </div>
+
+      <!-- 二级视图 1：模型文件仓库 -->
+      <div id="asset-pane-models" class="card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="diamond-grid"><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i></span>
+            <span>本地已生成模型文件</span>
+          </div>
+          <div class="field-row">
+            <select id="repoFilterExt" style="width:120px;" onchange="renderRepoModels()">
+              <option value="all">全部格式</option>
+              <option value="onnx">仅 .onnx</option>
+              <option value="pth">仅 .pth</option>
+            </select>
+            <input type="text" id="repoSearchKw" placeholder="搜索文件名或任务ID" style="width:180px;" oninput="renderRepoModels()" />
+            <button class="btn-sq" onclick="downloadSelectedModelsZip()">打包下载选中 (.zip)</button>
+          </div>
+        </div>
+        <div id="repoModelsBox"></div>
+      </div>
+
+      <!-- 二级视图 2：独立导出 -->
+      <div id="asset-pane-export" style="display:none;">
+        <div class="grid grid-2">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title"><span>1. 选择 .pth 权重</span></div>
+              <button class="btn-sq subtle" onclick="loadCheckpoints()">刷新列表</button>
+            </div>
+            <div class="field" style="margin-bottom:10px;">
+              <label>目标权重路径 (.pth)</label>
+              <div class="field-row">
+                <input type="text" id="exp_ckpt_path" value="./checkpoints/best_min_fp.pth" />
+                <button class="btn-sq subtle" onclick="openFsModal('exp_ckpt_path', false, ['.pth','.pt'])">浏览</button>
+                <button class="btn-sq" onclick="inspectSelectedCkpt()">解析</button>
+              </div>
+            </div>
+            <div id="ckptListBox" style="max-height:220px;overflow-y:auto;border:1px solid var(--color-bone);border-radius:4px;background:var(--color-parchment);"></div>
+            <div id="ckptMetaBox" style="margin-top:12px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title"><span>2. ONNX 导出参数</span></div>
+              <span class="tag">权重转换</span>
+            </div>
+            <div class="grid grid-2" style="margin-bottom:14px;">
+              <div class="field"><label>主干结构</label><input type="text" id="exp_model_name" value="vit_tiny_patch16_224" /></div>
+              <div class="field"><label>输入分辨率</label><input type="number" id="exp_img_size" value="224" /></div>
+              <div class="field"><label>输出目录</label><input type="text" id="exp_out_dir" value="./model" /></div>
+              <div class="field"><label>输出文件名</label><input type="text" id="exp_out_name" value="benchuang_cls.onnx" /></div>
+              <div class="field"><label>ONNX 算子版本</label><input type="number" id="exp_opset" value="14" /></div>
+            </div>
+            <div class="switch-row" style="margin-bottom:16px;">
+              <div>
+                <div style="font-weight:700;font-size:13px;">启用动态批次</div>
+                <div style="font-size:12px;color:var(--color-dim);">关闭为固定 Batch=1，兼容静态推理引擎。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="exp_dynamic" /><span class="slider"></span></label>
+            </div>
+            <button class="btn-pill solid" style="width:100%;" onclick="runStandaloneExport()">执行 ONNX 导出</button>
+            <div id="exportResultBox" style="margin-top:14px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 二级视图 3：已上传数据集 -->
+      <div id="asset-pane-datasets" class="card" style="display:none;">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="diamond-grid"><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i><i class="m"></i><i></i></span>
+            <span>项目 data 目录数据集 (仅限 data/)</span>
+          </div>
+        </div>
+        <div id="repoDatasetsBox"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 本地路径浏览弹窗 -->
+  <div class="modal-mask" id="fsModal">
+    <div class="modal">
+      <div class="modal-head">
+        <span>选择 data 目录内路径（安全隔离）</span>
+        <button class="btn-sq subtle" onclick="closeFsModal()">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row" style="margin-bottom:10px;">
+          <input type="text" id="fsCurrentPath" readonly placeholder="data" onkeydown="if(event.key==='Enter') browseFs(this.value)" />
+          <button class="btn-sq subtle" onclick="browseFs(document.getElementById('fsCurrentPath').value)">前往</button>
+          <button class="btn-sq subtle" id="fsUpBtn" onclick="fsGoParent()">上级</button>
+        </div>
+        <div id="fsEntriesBox" style="max-height:360px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-sq subtle" onclick="closeFsModal()">取消</button>
+        <button class="btn-sq" onclick="confirmFsSelection()">选择当前目录</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      trainTab: 'cls',
+      assetTab: 'models',
+      clsExportMode: 'per_group',
+      selectedJobId: null,
+      repoModels: [],
+      fsTargetInputId: null,
+      fsOnlyDirs: true,
+      fsExts: null,
+      fsParent: null,
+      fsCurrent: '',
+    };
+
+    function toast(msg, ms = 3200) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, ms);
+    }
+
+    async function api(url, method = 'GET', body = null) {
+      const opts = { method, headers: { 'Content-Type': 'application/json' } };
+      if (body !== null) opts.body = JSON.stringify(body);
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function downloadUrl(path) {
+      return `/api/files/download?path=${encodeURIComponent(path)}`;
+    }
+
+    // ==================== 一级与二级导航切换 ====================
+    function switchMainPage(page) {
+      document.querySelectorAll('.top-nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+      document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
+      if (page === 'runs') refreshJobs();
+      if (page === 'assets') refreshAssetsAll();
+    }
+
+    function switchTrainTab(tab) {
+      state.trainTab = tab;
+      document.getElementById('tab-btn-cls').classList.toggle('active', tab === 'cls');
+      document.getElementById('tab-btn-obb').classList.toggle('active', tab === 'obb');
+      document.getElementById('train-pane-cls').style.display = tab === 'cls' ? 'block' : 'none';
+      document.getElementById('train-pane-obb').style.display = tab === 'obb' ? 'block' : 'none';
+    }
+
+    function switchAssetTab(tab) {
+      state.assetTab = tab;
+      ['models', 'export', 'datasets'].forEach(t => {
+        document.getElementById(`tab-btn-${t}`).classList.toggle('active', t === tab);
+        document.getElementById(`asset-pane-${t}`).style.display = t === tab ? 'block' : 'none';
+      });
+      if (tab === 'export') loadCheckpoints();
+      if (tab === 'models' || tab === 'datasets') loadRepoData();
+    }
+
+    function scanCurrentDataset() {
+      if (state.trainTab === 'cls') scanClsDataset();
+      else scanObbDataset();
+    }
+
+    function startCurrentTraining() {
+      if (state.trainTab === 'cls') startClsTraining();
+      else startObbTraining();
+    }
+
+    function setClsExportMode(mode) {
+      state.clsExportMode = mode;
+      ['per_group', 'per_component', 'merged'].forEach(m => {
+        document.getElementById(`mode-${m}`).classList.toggle('active', m === mode);
+      });
+      if (document.getElementById('clsScanResult').innerHTML.trim()) {
+        scanClsDataset();
+      }
+    }
+
+    function toggleHardPanel() {
+      const on = document.getElementById('cls_enable_hard').checked;
+      document.getElementById('hardConfigPanel').style.display = on ? 'grid' : 'none';
+    }
+
+    // ==================== 上传文件夹 & ZIP ====================
+    async function refreshUploadedDatasetsDropdown() {
+      try {
+        const res = await api('/api/datasets');
+        const sel = document.getElementById('cls_uploaded_select');
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">-- 快速选用已上传数据集 --</option>' +
+          (res.datasets || []).map(d => `<option value="${esc(d.rel_path || d.path)}">${esc(d.name)} (${d.image_count}张, ${d.size_mb}MB)</option>`).join('');
+        if (cur) sel.value = cur;
+      } catch (e) {}
+    }
+
+    function pickUploadedDataset(path) {
+      if (!path) return;
+      document.getElementById('cls_data_dir').value = path;
+      scanClsDataset();
+    }
+
+    async function handleFolderUpload(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      const firstRel = files[0].webkitRelativePath || files[0].name;
+      const rootFolderName = firstRel.split('/')[0] || `dataset_${Date.now()}`;
+      const dsName = document.getElementById('upload_ds_name').value.trim() || rootFolderName;
+
+      const wrap = document.getElementById('uploadProgressBox');
+      const txt = document.getElementById('uploadProgressText');
+      const pctEl = document.getElementById('uploadProgressPct');
+      const bar = document.getElementById('uploadProgressBar');
+      wrap.style.display = 'block';
+
+      const BATCH_SIZE = 50;
+      let uploaded = 0;
+      let lastPath = '';
+      try {
+        for (let i = 0; i < files.length; i += BATCH_SIZE) {
+          const chunk = files.slice(i, i + BATCH_SIZE);
+          const fd = new FormData();
+          fd.append('dataset_name', dsName);
+          fd.append('strip_root', 'true');
+          chunk.forEach(f => {
+            fd.append('rel_paths', f.webkitRelativePath || f.name);
+            fd.append('files', f);
+          });
+          const res = await fetch('/api/datasets/upload_batch', { method: 'POST', body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+          lastPath = data.dataset_path;
+          uploaded += chunk.length;
+          const pct = Math.round((uploaded / files.length) * 100);
+          txt.textContent = `正在上传至 [${dsName}]：${uploaded} / ${files.length} 个文件`;
+          pctEl.textContent = `${pct}%`;
+          bar.style.width = `${pct}%`;
+        }
+        txt.textContent = `上传完成：${files.length} 个文件已保存至 ${lastPath}`;
+        document.getElementById('cls_data_dir').value = lastPath;
+        await refreshUploadedDatasetsDropdown();
+        await scanClsDataset();
+        toast('文件夹上传成功，已完成结构预检');
+      } catch (e) {
+        txt.textContent = `上传中断: ${e.message}`;
+        toast(`上传失败: ${e.message}`, 4500);
+      } finally {
+        document.getElementById('folderUploadInput').value = '';
+      }
+    }
+
+    async function handleZipUpload(file) {
+      if (!file) return;
+      const dsName = document.getElementById('upload_ds_name').value.trim() || file.name.replace(/\.zip$/i, '');
+      const wrap = document.getElementById('uploadProgressBox');
+      const txt = document.getElementById('uploadProgressText');
+      const pctEl = document.getElementById('uploadProgressPct');
+      const bar = document.getElementById('uploadProgressBar');
+      wrap.style.display = 'block';
+      bar.style.width = '50%';
+      pctEl.textContent = '解压中';
+      txt.textContent = `正在上传并解压 ${file.name}...`;
+      try {
+        const fd = new FormData();
+        fd.append('dataset_name', dsName);
+        fd.append('file', file);
+        const res = await fetch('/api/datasets/upload_zip', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'ZIP 上传失败');
+        bar.style.width = '100%';
+        pctEl.textContent = '100%';
+        txt.textContent = `解压完成：共 ${data.saved_files} 个文件 -> ${data.dataset_path}`;
+        document.getElementById('cls_data_dir').value = data.dataset_path;
+        await refreshUploadedDatasetsDropdown();
+        await scanClsDataset();
+        toast('ZIP 数据集上传并解压成功');
+      } catch (e) {
+        txt.textContent = `ZIP 上传失败: ${e.message}`;
+      } finally {
+        document.getElementById('zipUploadInput').value = '';
+      }
+    }
+
+    // ==================== ViT 分类配置与预检 ====================
+    function getClsConfig(includeSelected = true) {
+      const splitCsv = (id) => document.getElementById(id).value.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+      let selectedTasks = null;
+      if (includeSelected) {
+        const cbs = document.querySelectorAll('.cls-task-cb');
+        if (cbs.length > 0) selectedTasks = Array.from(cbs).filter(cb => cb.checked).map(cb => cb.value);
+      }
+      return {
+        data_dir: document.getElementById('cls_data_dir').value.trim(),
+        export_mode: state.clsExportMode,
+        output_format: document.getElementById('cls_output_format').value,
+        selected_tasks: selectedTasks,
+        enable_hard_example_mode: document.getElementById('cls_enable_hard').checked,
+        hard_ok_keywords: splitCsv('cls_hard_ok_kw'),
+        hard_ng_keywords: splitCsv('cls_hard_ng_kw'),
+        hard_ng_sample_boost: parseFloat(document.getElementById('cls_hard_ng_boost').value) || 3.0,
+        hard_ok_sample_boost: parseFloat(document.getElementById('cls_hard_ok_boost').value) || 2.0,
+        weight_path: document.getElementById('cls_weight_path').value.trim(),
+        model_name: document.getElementById('cls_model_name').value.trim(),
+        img_size: parseInt(document.getElementById('cls_img_size').value) || 224,
+        epochs: parseInt(document.getElementById('cls_epochs').value) || 100,
+        batch_size: parseInt(document.getElementById('cls_batch_size').value) || 32,
+        lr: parseFloat(document.getElementById('cls_lr').value) || 1.5e-4,
+        val_ratio: parseFloat(document.getElementById('cls_val_ratio').value) || 0.2,
+        max_parallel_workers: parseInt(document.getElementById('cls_max_workers').value) || 4,
+        early_stop_patience: parseInt(document.getElementById('cls_patience').value) || 12,
+        target_ng_batch_ratio: parseFloat(document.getElementById('cls_ng_ratio').value) || 0.35,
+        ng_loss_weight: parseFloat(document.getElementById('cls_ng_weight').value) || 2.5,
+        focal_gamma: parseFloat(document.getElementById('cls_focal_gamma').value) || 2.0,
+        aux_comp_loss_weight: parseFloat(document.getElementById('cls_aux_weight').value) || 0.3,
+        min_ok_recall: parseFloat(document.getElementById('cls_min_ok_recall').value) || 0.85,
+        seed: parseInt(document.getElementById('cls_seed').value) || 42,
+        save_dir: document.getElementById('cls_save_dir').value.trim() || './checkpoints',
+        onnx_out_dir: document.getElementById('cls_onnx_dir').value.trim() || './model',
+        onnx_out_prefix: document.getElementById('cls_onnx_prefix').value.trim() || 'benchuang_cls',
+        onnx_opset: parseInt(document.getElementById('cls_onnx_opset').value) || 14,
+        onnx_dynamic_batch: document.getElementById('cls_onnx_dynamic').checked,
+      };
+    }
+
+    async function scanClsDataset() {
+      const box = document.getElementById('clsScanResult');
+      box.innerHTML = '<div class="notice">正在扫描目录并按当前粒度规划训练任务...</div>';
+      try {
+        const res = await api('/api/cls/scan', 'POST', { config: getClsConfig(false) });
+        const modeTxt = { merged: '整合单模型', per_group: '按大类分别训练', per_component: '按元器件分别训练' }[res.export_mode];
+        const emptyNote = (res.empty_top_dirs && res.empty_top_dirs.length)
+          ? ` | 已跳过空目录：<code>${esc(res.empty_top_dirs.join(', '))}</code>` : '';
+        let rows = res.tasks.map(t => `
+          <tr>
+            <td><input type="checkbox" class="cls-task-cb" value="${esc(t.display_name)}" ${t.valid ? 'checked' : 'disabled'} /></td>
+            <td><strong>${esc(t.display_name)}</strong></td>
+            <td><code>${esc(t.ckpt_name)}</code> / <code>${esc(t.onnx_name)}</code></td>
+            <td class="num">${t.ng_count}</td>
+            <td class="num">${t.ok_count}</td>
+            <td class="num">${t.hard_ng_count}/${t.hard_ok_count}</td>
+            <td class="num">${t.real_comp_count}</td>
+            <td><span class="tag ${t.valid ? '' : 'tag-dark'}">${t.valid ? '可训练' : '缺样本'}</span></td>
+          </tr>
+        `).join('');
+        box.innerHTML = `
+          <div class="notice">
+            粒度：<strong>${modeTxt}</strong> · 规划 <strong>${res.planned_model_count}</strong> 个有效模型（共 ${res.total_images} 张图：NG=${res.total_ng}, OK=${res.total_ok}）${emptyNote}
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th><input type="checkbox" checked onchange="document.querySelectorAll('.cls-task-cb:not(:disabled)').forEach(c=>c.checked=this.checked)" /></th>
+                <th>训练目标</th><th>输出文件 (.pth / .onnx)</th><th class="num">NG</th><th class="num">OK</th><th class="num">难例</th><th class="num">辅助头</th><th>状态</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div class="notice">扫描失败：${esc(e.message)}</div>`;
+      }
+    }
+
+    async function startClsTraining() {
+      try {
+        const cfg = getClsConfig(true);
+        if (cfg.selected_tasks && cfg.selected_tasks.length === 0) {
+          toast('请至少勾选 1 个有效训练目标');
+          return;
+        }
+        const job = await api('/api/cls/start', 'POST', { config: cfg });
+        toast(`已启动分类任务: ${job.job_id}`);
+        state.selectedJobId = job.job_id;
+        switchMainPage('runs');
+      } catch (e) {
+        toast(`启动失败: ${e.message}`, 4500);
+      }
+    }
+
+    // ==================== YOLO-OBB ====================
+    function getObbConfig() {
+      const bgVal = document.getElementById('obb_max_bg_ratio').value.trim();
+      return {
+        auto_resume: document.getElementById('obb_auto_resume').checked,
+        force_restart: document.getElementById('obb_force_restart').checked,
+        root_dir: document.getElementById('obb_root_dir').value.trim(),
+        extra_bg_search_roots: document.getElementById('obb_bg_roots').value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+        model_name: document.getElementById('obb_model_name').value.trim(),
+        project_name: document.getElementById('obb_project_name').value.trim(),
+        output_dir: document.getElementById('obb_output_dir').value.trim(),
+        img_size: parseInt(document.getElementById('obb_img_size').value) || 1024,
+        epochs: parseInt(document.getElementById('obb_epochs').value) || 500,
+        patience: parseInt(document.getElementById('obb_patience').value) || 30,
+        batch_size: parseInt(document.getElementById('obb_batch_size').value) || 16,
+        train_ratio: parseFloat(document.getElementById('obb_train_ratio').value) || 0.8,
+        optimizer: document.getElementById('obb_optimizer').value,
+        lr0: parseFloat(document.getElementById('obb_lr0').value) || 0.01,
+        lrf: parseFloat(document.getElementById('obb_lrf').value) || 0.01,
+        workers: parseInt(document.getElementById('obb_workers').value) || 8,
+        cls_loss_weight: parseFloat(document.getElementById('obb_cls_w').value) || 1.2,
+        box_loss_weight: parseFloat(document.getElementById('obb_box_w').value) || 7.5,
+        dfl_loss_weight: parseFloat(document.getElementById('obb_dfl_w').value) || 1.5,
+        max_bg_ratio: bgVal === '' ? null : parseFloat(bgVal),
+        aug_fliplr: parseFloat(document.getElementById('obb_fliplr').value) || 0.0,
+        aug_flipud: parseFloat(document.getElementById('obb_flipud').value) || 0.0,
+        aug_degrees: parseFloat(document.getElementById('obb_degrees').value) || 30.0,
+        aug_scale: parseFloat(document.getElementById('obb_scale').value) || 0.2,
+        aug_mosaic: parseFloat(document.getElementById('obb_mosaic').value) || 0.5,
+        close_mosaic: parseInt(document.getElementById('obb_close_mosaic').value) || 30,
+        onnx_out_dir: document.getElementById('obb_onnx_dir').value.trim() || './model',
+        onnx_out_name: document.getElementById('obb_onnx_name').value.trim() || 'benchuang.onnx',
+        onnx_opset: parseInt(document.getElementById('obb_onnx_opset').value) || 12,
+        onnx_dynamic: document.getElementById('obb_onnx_dynamic').checked,
+        onnx_simplify: document.getElementById('obb_onnx_simplify').checked,
+      };
+    }
+
+    async function scanObbDataset() {
+      const box = document.getElementById('obbScanResult');
+      box.innerHTML = '<div class="notice">正在扫描 OBB 类别目录、背景负样本与 last.pt 断点...</div>';
+      try {
+        const res = await api('/api/obb/scan', 'POST', { config: getObbConfig() });
+        const r = res.resume_info;
+        const resumeTxt = r.can_resume
+          ? `检测到未完成断点 (Epoch ${r.last_epoch})：<code>${esc(r.last_pt_path)}</code>`
+          : `未检测到未完成断点，启动后将从 Epoch 1 开始。`;
+        const rows = res.classes.map(c => `
+          <tr>
+            <td class="num">${c.class_id}</td>
+            <td><strong>${esc(c.class_name)}</strong></td>
+            <td>${esc(c.comp_name)}</td>
+            <td class="num">${c.angle_deg}°</td>
+            <td class="num">${c.valid_images}</td>
+            <td class="num">${c.unique_stems}</td>
+            <td class="num">${c.missing_labels}</td>
+          </tr>
+        `).join('');
+        box.innerHTML = `
+          <div class="notice">${resumeTxt} · 共 <strong>${res.nc}</strong> 个方向类别，正样本 <strong>${res.total_pos_images}</strong> 张，背景 <strong>${res.bg_images}</strong> 张。</div>
+          <table>
+            <thead><tr><th class="num">ID</th><th>类别名</th><th>器件</th><th class="num">基准角</th><th class="num">有效图</th><th class="num">母图组</th><th class="num">缺标签</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div class="notice">扫描失败：${esc(e.message)}</div>`;
+      }
+    }
+
+    async function startObbTraining() {
+      try {
+        const job = await api('/api/obb/start', 'POST', { config: getObbConfig() });
+        toast(`已启动 OBB 任务: ${job.job_id}`);
+        state.selectedJobId = job.job_id;
+        switchMainPage('runs');
+      } catch (e) {
+        toast(`启动失败: ${e.message}`, 4500);
+      }
+    }
+
+    // ==================== 监控与记录 ====================
+    async function refreshJobs() {
+      try {
+        const res = await api('/api/jobs');
+        const jobs = res.jobs || [];
+        const runningCnt = jobs.filter(j => j.status === 'running').length;
+        const doneCnt = jobs.filter(j => j.status === 'completed').length;
+
+        const pill = document.getElementById('runningPill');
+        pill.textContent = runningCnt;
+        pill.style.display = runningCnt > 0 ? 'inline-flex' : 'none';
+
+        document.getElementById('statTotalRuns').textContent = jobs.length;
+        document.getElementById('statRunningRuns').textContent = runningCnt;
+        document.getElementById('statDoneRuns').textContent = doneCnt;
+
+        const listBox = document.getElementById('jobListBox');
+        if (!jobs.length) {
+          listBox.innerHTML = '<div style="color:var(--color-dim);font-size:12px;">暂无历史训练记录。</div>';
+          return;
+        }
+        if (!state.selectedJobId || !jobs.some(j => j.job_id === state.selectedJobId)) {
+          state.selectedJobId = jobs[0].job_id;
+        }
+        listBox.innerHTML = jobs.map(j => `
+          <div class="run-row ${j.job_id === state.selectedJobId ? 'active' : ''}" onclick="selectJob('${j.job_id}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+              <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(j.title)}</strong>
+              <span class="tag ${j.status === 'running' ? 'tag-dark' : ''}">${statusLabel(j.status)}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--color-dim);">
+              <span>${esc(j.created_at)}</span>
+              ${j.status !== 'running' ? `<button class="btn-sq subtle" style="padding:1px 6px;font-size:11px;" onclick="event.stopPropagation();deleteJob('${j.job_id}')">删除</button>` : ''}
+            </div>
+          </div>
+        `).join('');
+
+        if (state.selectedJobId) await loadJobDetail(state.selectedJobId);
+      } catch (e) {}
+    }
+
+    function selectJob(jobId) {
+      state.selectedJobId = jobId;
+      refreshJobs();
+    }
+
+    async function deleteJob(jobId) {
+      if (!confirm('确认删除该训练记录及关联的本地模型文件？')) return;
+      try {
+        await api(`/api/jobs/${jobId}?remove_files=true`, 'DELETE');
+        if (state.selectedJobId === jobId) state.selectedJobId = null;
+        toast('记录及模型文件已清理');
+        refreshJobs();
+      } catch (e) {
+        toast(`删除失败: ${e.message}`);
+      }
+    }
+
+    async function stopJob(jobId) {
+      if (!confirm('确认停止当前训练任务并释放 GPU 显存？')) return;
+      try {
+        await api(`/api/jobs/${jobId}/stop`, 'POST');
+        toast('已发送停止信号');
+        refreshJobs();
+      } catch (e) {
+        toast(`停止失败: ${e.message}`);
+      }
+    }
+
+    async function downloadJobAllZip(jobId, paths) {
+      try {
+        const res = await fetch('/api/files/download_zip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paths, zip_name: `${jobId}_models.zip` }),
+        });
+        if (!res.ok) throw new Error('打包下载失败');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${jobId}_models.zip`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function renderSvgChart(history, key, label, formatFn) {
+      const pts = (history || []).filter(p => p[key] != null);
+      if (pts.length < 2) {
+        return `<div class="chart-box"><div style="font-size:12px;color:var(--color-dim);">${label} · 等待数据</div></div>`;
+      }
+      const W = 400, H = 105, pad = 10;
+      const vals = pts.map(p => p[key]);
+      const minV = Math.min(...vals), maxV = Math.max(...vals);
+      const span = maxV - minV || 1e-6;
+      const poly = pts.map((p, i) => {
+        const x = pad + (i / (pts.length - 1)) * (W - pad * 2);
+        const y = H - pad - ((p[key] - minV) / span) * (H - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      const last = pts[pts.length - 1][key];
+      return `
+        <div class="chart-box">
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
+            <span style="color:var(--color-dim);">${label}</span>
+            <strong>${formatFn(last)}</strong>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" width="100%" height="105" preserveAspectRatio="none">
+            <polyline fill="none" stroke="#181011" stroke-width="1.8" points="${poly}" />
+          </svg>
+        </div>
+      `;
+    }
+
+    async function loadJobDetail(jobId) {
+      const pane = document.getElementById('jobDetailPane');
+      try {
+        const j = await api(`/api/jobs/${jobId}?log_tail=350`);
+        const isCls = j.job_type === 'cls';
+        const groupsHtml = (j.groups || []).map(g => {
+          const pct = g.total_epochs ? Math.min(100, Math.round((g.epoch / g.total_epochs) * 100)) : 0;
+          const metricStr = isCls
+            ? `Loss: <strong>${g.loss ?? '-'}</strong> · 漏判NG: <strong>${g.fp ?? '-'}</strong> (最优 ${g.best_fp ?? '-'}) · Acc: <strong>${g.acc != null ? (g.acc*100).toFixed(1)+'%' : '-'}</strong> · 阈值: <strong>${g.threshold ?? '-'}</strong>`
+            : `Loss: <strong>${g.loss ?? '-'}</strong> · mAP50: <strong>${g.acc != null ? (g.acc*100).toFixed(1)+'%' : '-'}</strong>`;
+          return `
+            <div style="border:1px solid var(--color-bone);border-radius:4px;padding:12px;background:var(--color-parchment);">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>${esc(g.group)}</strong>
+                <span style="font-size:12px;color:var(--color-dim);">${esc(g.status)} (${g.epoch}/${g.total_epochs || '-'})</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+              <div style="font-size:12px;color:var(--color-charcoal);">${metricStr}</div>
+              ${g.error ? `<div style="font-size:12px;margin-top:6px;">错误: ${esc(g.error)}</div>` : ''}
+            </div>
+          `;
+        }).join('');
+
+        const primaryGroup = (j.groups || []).find(g => g.history && g.history.length > 0);
+        const chartsHtml = primaryGroup ? `
+          <div class="grid grid-2" style="margin-top:14px;">
+            ${renderSvgChart(primaryGroup.history, 'loss', `${primaryGroup.group} · 训练损失 (Loss)`, v => v.toFixed(4))}
+            ${renderSvgChart(primaryGroup.history, 'acc', isCls ? `${primaryGroup.group} · 验证准确率` : `${primaryGroup.group} · 检测精度 mAP50`, v => (v*100).toFixed(1) + '%')}
+          </div>
+        ` : '';
+
+        let summaryHtml = '';
+        if (j.summaries && j.summaries.length) {
+          const allFiles = [];
+          const rows = j.summaries.map(s => {
+            if (s.ckpt_path) allFiles.push(s.ckpt_path);
+            if (s.onnx_path) allFiles.push(s.onnx_path);
+            const dlBtns = [
+              s.ckpt_path ? `<a class="btn-sq subtle" href="${downloadUrl(s.ckpt_path)}" download>.pth</a>` : '',
+              s.onnx_path ? `<a class="btn-sq" href="${downloadUrl(s.onnx_path)}" download>.onnx</a>` : '',
+            ].filter(Boolean).join(' ');
+            return `
+              <tr>
+                <td><strong>${esc(s.group)}</strong></td>
+                <td class="num">${s.elapsed_sec}s</td>
+                <td class="num">${s.best_epoch ?? '-'}</td>
+                <td class="num">${s.best_min_fp ?? '-'}</td>
+                <td class="num">${s.best_acc != null ? (s.best_acc*100).toFixed(2)+'%' : '-'}</td>
+                <td class="num"><strong>${s.best_threshold ?? '-'}</strong></td>
+                <td>${dlBtns || '-'}</td>
+              </tr>
+            `;
+          }).join('');
+          const allJson = JSON.stringify(allFiles).replace(/"/g, '&quot;');
+          summaryHtml = `
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title"><span>训练结果与产物下载</span></div>
+                ${allFiles.length ? `<button class="btn-sq" onclick="downloadJobAllZip('${j.job_id}', ${allJson})">打包下载全部 (.zip)</button>` : ''}
+              </div>
+              <table>
+                <thead><tr><th>目标</th><th class="num">耗时</th><th class="num">最优Ep</th><th class="num">漏判NG</th><th class="num">准确率</th><th class="num">推荐阈值</th><th>下载</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          `;
+        }
+
+        const prevLog = document.getElementById('liveLogBox');
+        const shouldAutoScroll = !prevLog || (prevLog.scrollTop + prevLog.clientHeight >= prevLog.scrollHeight - 35);
+
+        pane.innerHTML = `
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span>${esc(j.title)}</span>
+                <span class="tag">${statusLabel(j.status)}</span>
+              </div>
+              ${j.status === 'running' ? `<button class="btn-sq" onclick="stopJob('${j.job_id}')">停止并释放显存</button>` : ''}
+            </div>
+            <div class="grid ${j.groups.length > 1 ? 'grid-2' : ''}">
+              ${groupsHtml || '<div style="color:var(--color-dim);font-size:12px;">正在初始化训练进程...</div>'}
+            </div>
+            ${chartsHtml}
+          </div>
+          ${summaryHtml}
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title"><span>控制台日志 (最新 ${j.logs ? j.logs.length : 0} 行)</span></div>
+              <button class="btn-sq subtle" onclick="copyLogs()">复制日志</button>
+            </div>
+            <div class="log-box" id="liveLogBox">${esc((j.logs || []).join('\n'))}</div>
+          </div>
+        `;
+        if (shouldAutoScroll) {
+          const lb = document.getElementById('liveLogBox');
+          if (lb) lb.scrollTop = lb.scrollHeight;
+        }
+      } catch (e) {}
+    }
+
+    function copyLogs() {
+      const lb = document.getElementById('liveLogBox');
+      if (lb && navigator.clipboard) {
+        navigator.clipboard.writeText(lb.textContent).then(() => toast('日志已复制'));
+      }
+    }
+
+    // ==================== 模型与资产（仓库 + 导出 + 数据集） ====================
+    async function refreshAssetsAll() {
+      await Promise.all([loadRepoData(), loadCheckpoints()]);
+    }
+
+    async function loadRepoData() {
+      try {
+        const [dsRes, modRes] = await Promise.all([api('/api/datasets'), api('/api/models/list')]);
+        const dsBox = document.getElementById('repoDatasetsBox');
+        const datasets = dsRes.datasets || [];
+        if (!datasets.length) {
+          dsBox.innerHTML = '<div style="color:var(--color-dim);font-size:12px;">暂无已上传数据集，可在「训练工作台」直接上传本地文件夹。</div>';
+        } else {
+          dsBox.innerHTML = `
+            <table>
+              <thead><tr><th>数据集名称</th><th class="num">图片数</th><th class="num">体积</th><th>子目录</th><th>更新时间</th><th>操作</th></tr></thead>
+              <tbody>
+                ${datasets.map(d => `
+                  <tr>
+                    <td><strong>${esc(d.name)}</strong></td>
+                    <td class="num">${d.image_count}</td>
+                    <td class="num">${d.size_mb} MB</td>
+                    <td><code>${esc((d.sub_dirs || []).join(', '))}</code></td>
+                    <td>${esc(d.updated_at)}</td>
+                    <td class="field-row">
+                      <button class="btn-sq" onclick="useRepoDataset('${escAttr(d.rel_path || d.path)}')">用于训练</button>
+                      <button class="btn-sq subtle" onclick="deleteRepoDataset('${escAttr(d.name)}')">删除</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          `;
+        }
+        state.repoModels = modRes.items || [];
+        renderRepoModels();
+      } catch (e) {}
+    }
+
+    function useRepoDataset(path) {
+      document.getElementById('cls_data_dir').value = path;
+      switchMainPage('train');
+      switchTrainTab('cls');
+      scanClsDataset();
+    }
+
+    async function deleteRepoDataset(name) {
+      if (!confirm(`确认删除已上传的数据集 "${name}"？`)) return;
+      try {
+        await api(`/api/datasets/${encodeURIComponent(name)}`, 'DELETE');
+        toast('数据集已删除');
+        loadRepoData();
+        refreshUploadedDatasetsDropdown();
+      } catch (e) {
+        toast(`删除失败: ${e.message}`);
+      }
+    }
+
+    function renderRepoModels() {
+      const extFilter = document.getElementById('repoFilterExt').value;
+      const kw = document.getElementById('repoSearchKw').value.trim().toLowerCase();
+      const box = document.getElementById('repoModelsBox');
+      const items = state.repoModels.filter(m => {
+        if (extFilter !== 'all' && m.ext !== extFilter) return false;
+        if (kw && !m.name.toLowerCase().includes(kw) && !m.job_id.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      if (!items.length) {
+        box.innerHTML = '<div style="color:var(--color-dim);font-size:12px;">暂无符合条件的模型文件。</div>';
+        return;
+      }
+      box.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th><input type="checkbox" onchange="document.querySelectorAll('.repo-mod-cb').forEach(c=>c.checked=this.checked)" /></th>
+              <th>文件名</th><th>格式</th><th>所属任务</th><th class="num">大小</th><th>生成时间</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map(m => `
+              <tr>
+                <td><input type="checkbox" class="repo-mod-cb" value="${esc(m.path)}" /></td>
+                <td><strong>${esc(m.name)}</strong></td>
+                <td><span class="tag">${esc(m.ext)}</span></td>
+                <td><code>${esc(m.job_id)}</code></td>
+                <td class="num">${m.size_mb} MB</td>
+                <td>${esc(m.updated_at)}</td>
+                <td class="field-row">
+                  <a class="btn-sq" href="${downloadUrl(m.path)}" download>下载</a>
+                  ${m.ext === 'pth' ? `<button class="btn-sq subtle" onclick="jumpToExport('${escAttr(m.path)}','${escAttr(m.name)}')">转 ONNX</button>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function jumpToExport(path, name) {
+      switchAssetTab('export');
+      selectCkpt(path, name);
+    }
+
+    async function downloadSelectedModelsZip() {
+      const paths = Array.from(document.querySelectorAll('.repo-mod-cb:checked')).map(c => c.value);
+      if (!paths.length) {
+        toast('请先勾选需要打包下载的模型文件');
+        return;
+      }
+      await downloadJobAllZip('selected', paths);
+    }
+
+    async function loadCheckpoints() {
+      const box = document.getElementById('ckptListBox');
+      try {
+        const res = await api('/api/export/checkpoints');
+        if (!res.items.length) {
+          box.innerHTML = '<div style="color:var(--color-dim);font-size:12px;padding:10px;">暂无 .pth 权重文件</div>';
+          return;
+        }
+        box.innerHTML = res.items.map(it => `
+          <div class="fs-entry" onclick="selectCkpt('${escAttr(it.path)}','${escAttr(it.name)}')">
+            <span style="flex:1;"><strong>${esc(it.name)}</strong> <span style="font-size:11px;color:var(--color-dim);">(${esc(it.job_id || it.source)})</span></span>
+            <span style="color:var(--color-dim);font-size:12px;">${it.size_mb} MB</span>
+          </div>
+        `).join('');
+      } catch (e) {}
+    }
+
+    function selectCkpt(path, name) {
+      document.getElementById('exp_ckpt_path').value = path;
+      const stem = name.replace(/\.pth$/i, '').replace(/_best_min_fp$/i, '');
+      document.getElementById('exp_out_name').value = stem === 'best_min_fp' ? 'benchuang_cls.onnx' : `benchuang_cls_${stem}.onnx`;
+      inspectSelectedCkpt();
+    }
+
+    async function inspectSelectedCkpt() {
+      const p = document.getElementById('exp_ckpt_path').value.trim();
+      const box = document.getElementById('ckptMetaBox');
+      if (!p) return;
+      box.innerHTML = '<div class="notice">正在解析权重元信息...</div>';
+      try {
+        const m = await api('/api/export/inspect', 'POST', { ckpt_path: p });
+        box.innerHTML = `
+          <div class="notice">
+            <div><strong>分组：</strong>${esc(m.group_name)} &nbsp;|&nbsp; <strong>最优 Epoch：</strong>${m.epoch ?? '-'} &nbsp;|&nbsp; <strong>推荐阈值：</strong>${m.best_threshold.toFixed(2)}</div>
+            <div><strong>辅助头类别 (${m.num_comps})：</strong>${esc((m.comp_names || []).join(', ') || '无')}</div>
+          </div>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div class="notice">解析失败：${esc(e.message)}</div>`;
+      }
+    }
+
+    async function runStandaloneExport() {
+      const box = document.getElementById('exportResultBox');
+      box.innerHTML = '<div class="notice">正在导出 ONNX 模型...</div>';
+      try {
+        const res = await api('/api/export/run', 'POST', {
+          ckpt_path: document.getElementById('exp_ckpt_path').value.trim(),
+          out_dir: document.getElementById('exp_out_dir').value.trim() || './model',
+          out_name: document.getElementById('exp_out_name').value.trim() || 'benchuang_cls.onnx',
+          model_name: document.getElementById('exp_model_name').value.trim() || 'vit_tiny_patch16_224',
+          img_size: parseInt(document.getElementById('exp_img_size').value) || 224,
+          opset_version: parseInt(document.getElementById('exp_opset').value) || 14,
+          dynamic_batch: document.getElementById('exp_dynamic').checked,
+        });
+        box.innerHTML = `
+          <div class="notice">
+            <div>导出成功（${res.size_mb} MB | Opset ${res.opset_version} | 输入 <code>${esc(res.input_shape)}</code> | 阈值 <strong>${res.best_threshold.toFixed(2)}</strong>）</div>
+            <div style="margin-top:8px;"><a class="btn-sq" href="${downloadUrl(res.onnx_path)}" download>下载 ONNX 文件</a></div>
+          </div>
+        `;
+        toast('ONNX 导出完成');
+      } catch (e) {
+        box.innerHTML = `<div class="notice">导出失败：${esc(e.message)}</div>`;
+      }
+    }
+
+    // ==================== 服务器目录浏览 ====================
+    function openFsModal(inputId, onlyDirs = true, extensions = null) {
+      state.fsTargetInputId = inputId;
+      state.fsOnlyDirs = onlyDirs;
+      state.fsExts = extensions;
+      const cur = document.getElementById(inputId).value.trim();
+      document.getElementById('fsModal').classList.add('open');
+      browseFs(cur || '');
+    }
+
+    function closeFsModal() {
+      document.getElementById('fsModal').classList.remove('open');
+    }
+
+    async function browseFs(pathStr) {
+      const box = document.getElementById('fsEntriesBox');
+      try {
+        const res = await api('/api/fs/list', 'POST', {
+          path: pathStr,
+          only_dirs: state.fsOnlyDirs,
+          extensions: state.fsExts,
+        });
+        state.fsCurrent = res.current;
+        state.fsParent = res.parent;
+        document.getElementById('fsCurrentPath').value = res.current;
+        document.getElementById('fsUpBtn').disabled = (res.parent === null);
+        box.innerHTML = res.entries.map(e => `
+          <div class="fs-entry" onclick="${e.is_dir ? `browseFs('${escAttr(e.path)}')` : `pickFsFile('${escAttr(e.path)}')`}">
+            <span style="font-size:11px;color:var(--color-dim);">${e.is_dir ? '[目录]' : '[文件]'}</span>
+            <span>${esc(e.name)}</span>
+          </div>
+        `).join('') || '<div style="color:var(--color-dim);padding:10px;font-size:12px;">空目录</div>';
+      } catch (e) {
+        if (pathStr) { browseFs(''); return; }
+        box.innerHTML = `<div class="notice">${esc(e.message)}</div>`;
+      }
+    }
+
+    function fsGoParent() {
+      if (state.fsParent !== null) browseFs(state.fsParent);
+    }
+
+    function pickFsFile(p) {
+      if (state.fsTargetInputId) document.getElementById(state.fsTargetInputId).value = p;
+      closeFsModal();
+    }
+
+    function confirmFsSelection() {
+      if (state.fsTargetInputId && state.fsCurrent) {
+        document.getElementById(state.fsTargetInputId).value = state.fsCurrent;
+      }
+      closeFsModal();
+    }
+
+    function statusLabel(st) { return { running: "运行中", completed: "已完成", stopped: "已停止", failed: "失败" }[st] || st; }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function escAttr(s) {
+      return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+    function copyText(txt) {
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast(`已复制局域网地址: ${txt}`));
+    }
+
+    async function init() {
+      try {
+        const info = await api('/api/system/info');
+        const tags = [];
+        if (info.lan_urls && info.lan_urls.length) {
+          tags.push(`<span class="tag tag-clickable" onclick="copyText('${escAttr(info.lan_urls[0])}')" title="点击复制发给同事">局域网 ${esc(info.lan_urls[0])}</span>`);
+        }
+        if (info.cuda_available && info.gpus.length) {
+          tags.push(`<span class="tag tag-dark">${esc(info.gpus[0].name)} · ${info.gpus[0].vram_gb}GB</span>`);
+        } else {
+          tags.push(`<span class="tag">CPU 运行模式</span>`);
+        }
+        tags.push(`<span class="tag">PyTorch ${esc(info.torch_version || '未安装')}</span>`);
+        document.getElementById('sysMeta').innerHTML = tags.join('');
+      } catch (e) {}
+
+      await refreshUploadedDatasetsDropdown();
+
+      setInterval(() => {
+        const activeRuns = document.getElementById('page-runs').classList.contains('active');
+        if (activeRuns) refreshJobs();
+        else {
+          api('/api/jobs').then(res => {
+            const cnt = (res.jobs || []).filter(j => j.status === 'running').length;
+            const pill = document.getElementById('runningPill');
+            pill.textContent = cnt;
+            pill.style.display = cnt > 0 ? 'inline-flex' : 'none';
+          }).catch(() => {});
+        }
+      }, 2000);
+    }
+
+    init();
+  </script>
+</body>
+</html>
