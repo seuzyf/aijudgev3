@@ -60,6 +60,34 @@ class MonitorTest(unittest.TestCase):
             self.assertEqual(read.call_count, 4)
         self.assertIsNone(v2._read_bytes(self.root / 'missing.csv'))
 
+    def test_errno13_warning_is_throttled_and_never_triggers_popup_during_retry(self):
+        from review_log import ScreenLog
+        v2 = self.v2
+        screen = ScreenLog()
+        denied = PermissionError(13, 'Permission denied', str(self.src))
+        with patch.object(v2.logger, 'handlers', [screen]), patch.object(v2.time, 'sleep'), \
+                patch.object(v2.time, 'monotonic', side_effect=[1, 2, 3, 32]), \
+                patch.object(v2, '_read_buffer_once', side_effect=[denied, denied, denied, b'ok', denied, b'ok']):
+            self.assertEqual(v2._read_bytes(self.src), b'ok')
+            lines, popup = screen.drain()
+            self.assertIsNone(popup)
+            self.assertEqual(sum('WARNING' in line and 'Errno 13' in line for line in lines), 1)
+            self.assertEqual(v2._read_bytes(self.src), b'ok')
+            self.assertIn('WARNING', screen.drain()[0][0])
+
+    def test_denied_candidate_recheck_does_not_move_or_raise_to_main_loop(self):
+        v2 = self.v2
+        folder = self.root / 'Image' / '20261216010101'
+        folder.mkdir(parents=True)
+        (folder / 'Total result OK.xml').touch()
+        with patch.object(v2, 'wait_io_for_path'), patch.object(v2.time, 'sleep'), \
+                patch.object(v2, '_read_buffer_once', side_effect=PermissionError(13, 'Permission denied')), \
+                patch.object(v2, 'sync_and_move_board_packages') as move, self.assertLogs(level='WARNING') as logs:
+            v2._handle_candidate(('原生OK', folder.name, str(folder)), str(self.root),
+                                 str(self.root / 'target'), str(self.src), 0)
+            move.assert_not_called()
+            self.assertTrue(all(record.levelno == logging.WARNING for record in logs.records))
+
     def test_denied_target_read_does_not_overwrite_destination_or_clear_source(self):
         v2 = self.v2
         dst = self.root / 'target.csv'

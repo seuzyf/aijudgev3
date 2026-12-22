@@ -751,7 +751,7 @@ def _atomic_write_text(filepath, content, expected, encoding='utf-8-sig', max_re
                     logging.warning("[NGBuffer] %s失败 %s，尝试%d次，%s", stage, filepath,
                                     max_retries, _buffer_error(exc))
                     return False
-                logger.debug("[NGBuffer] %s重试 %s 第%d次 %s", stage, filepath, attempt + 1, exc)
+                _retry_warning("NGBuffer" + stage, filepath, exc)
                 time.sleep(retry_delay * (attempt + 1))
     finally:
         if tmp is not None:
@@ -1865,6 +1865,28 @@ def sync_and_move_board_packages(root_dir, src_base, dst_base, is_now_all_ok=Fal
 
 
 # ================= NGBuffer 读写 =================
+def _is_access_conflict(exc):
+    return isinstance(exc, PermissionError) or getattr(exc, 'winerror', None) in (5, 32, 33)
+
+
+# 同一路径持续占用时只定期提醒，其他尝试仍记录到 DEBUG。
+_retry_warnings = {}
+_retry_warning_lock = threading.Lock()
+
+
+def _retry_warning(stage, path, exc):
+    key = (stage, os.fspath(path))
+    now = time.monotonic()
+    with _retry_warning_lock:
+        warn = now >= _retry_warnings.get(key, 0)
+        if warn:
+            if len(_retry_warnings) >= 128:
+                _retry_warnings.pop(next(iter(_retry_warnings)))
+            _retry_warnings[key] = now + 30
+    logger.log(logging.WARNING if warn else logging.DEBUG,
+               "[%s] 暂时无法访问 %s，将自动重试 %s", stage, path, exc)
+
+
 def _buffer_error(exc):
     code = getattr(exc, 'winerror', None)
     if code in (32, 33):
@@ -1902,10 +1924,9 @@ def _read_bytes(path):
         try:
             return _read_buffer_once(path)
         except OSError as exc:
-            if delay is None or not (isinstance(exc, PermissionError)
-                                     or getattr(exc, 'winerror', None) in (5, 32, 33)):
+            if delay is None or not _is_access_conflict(exc):
                 raise
-            logger.debug("[NGBuffer] 读取重试 %s，%.2f秒后再试 %s", path, delay, exc)
+            _retry_warning("NGBuffer读取", path, exc)
             time.sleep(delay)
 
 
@@ -2250,8 +2271,11 @@ class _Monitor:
                     self.candidates.put(ready + residual)
                 if residual_due:
                     next_residual = finished + 60
-            except Exception:
-                logging.exception("[扫描] Image 后台扫描异常")
+            except Exception as exc:
+                if _is_access_conflict(exc):
+                    _retry_warning("扫描", self.image_root, exc)
+                else:
+                    logging.exception("[扫描] Image 后台扫描异常")
             finally:
                 self.scanner.set('空闲')
             self.stop.wait(3)
@@ -2281,7 +2305,14 @@ def _handle_candidate(candidate, directory, resPath, buffer_src, lag):
                 return
             if not has_ng and not any(files for _, _, files in os.walk(path)):
                 return
-        data = _read_bytes(buffer_src)
+        try:
+            data = _read_bytes(buffer_src)
+        except OSError as exc:
+            if not _is_access_conflict(exc):
+                raise
+            # 无法确认是否仍在队列中，留给下一轮扫描，不能当成孤儿板搬走。
+            _retry_warning("NGBuffer搬运前复查", buffer_src, exc)
+            return
         if any(parse_ngbuffer_record(r) == ts for r in _parse_buffer(data)):
             return
         logger.debug("[%s] 搬运 %s", kind, path)
@@ -2352,8 +2383,11 @@ def process_all_files(check, directory, resPath):
                 os.makedirs(okPath, exist_ok=True)
                 os.makedirs(ngPath, exist_ok=True)
                 break
-            except OSError:
-                logging.exception("[启动] 共享目录暂不可用，3秒后重试")
+            except OSError as exc:
+                if _is_access_conflict(exc):
+                    _retry_warning("启动", exc.filename or directory, exc)
+                else:
+                    logging.exception("[启动] 共享目录暂不可用，3秒后重试")
                 time.sleep(3)
         sync_non_board_files(directory, resPath)
         try:
@@ -2437,6 +2471,9 @@ def _run_monitor(check, monitor, directory, resPath, okPath, ngPath, buffer_src,
                         logger.debug("[NGBuffer回写] 准备提交 %d 条", len(completed))
 
             monitor.worker.set('空闲')
+        except PermissionError as exc:
+            _retry_warning("监控", exc.filename or directory, exc)
+            time.sleep(3)
         except Exception:
             logging.exception("监控主循环出现异常")
             time.sleep(3)
