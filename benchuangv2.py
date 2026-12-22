@@ -726,36 +726,41 @@ def _atomic_write_text(filepath, content, expected, encoding='utf-8-sig', max_re
             f.flush()
             os.fsync(f.fileno())
     except Exception as e:
-        FileOpLogger.log("写临时文件失败", src=tmp, result=str(e), level=logging.WARNING)
+        logging.warning("[NGBuffer] 写临时文件失败 %s，目标=%s %s", tmp, filepath, _buffer_error(e))
         try:
             os.remove(tmp)
         except Exception:
             pass
         return False
 
-    for attempt in range(max_retries):
-        try:
-            # 包括 WinError 32 重试在内，每次替换前检查设备是否有新写入。
-            if _read_bytes(filepath) != expected:
-                logging.warning("[NGBuffer] 内容已变化，保留现场文件并重新合并: %s", filepath)
-                os.remove(tmp)
-                return False
-            os.replace(tmp, filepath)
-            FileOpLogger.log("原子写入NGBuffer", dst=filepath, extra=f"{len(content)}字符")
-            return True
-        except OSError as e:
-            if attempt < max_retries - 1:
-                FileOpLogger.log("原子写入重试", dst=filepath,
-                                 result=f"第{attempt+1}次:{e}", level=logging.WARNING)
+    try:
+        for attempt in range(max_retries):
+            try:
+                # 每次替换前重新读取，设备已追加则让上层重新合并。
+                stage = "替换前读取"
+                if _read_buffer_once(filepath) != expected:
+                    logging.warning("[NGBuffer] 内容已变化，保留现场文件并重新合并: %s", filepath)
+                    return False
+                stage = "原子替换"
+                os.replace(tmp, filepath)
+                tmp = None
+                FileOpLogger.log("原子写入NGBuffer", dst=filepath, extra=f"{len(content)}字符")
+                return True
+            except OSError as exc:
+                if attempt + 1 >= max_retries:
+                    logging.warning("[NGBuffer] %s失败 %s，尝试%d次，%s", stage, filepath,
+                                    max_retries, _buffer_error(exc))
+                    return False
+                logger.debug("[NGBuffer] %s重试 %s 第%d次 %s", stage, filepath, attempt + 1, exc)
                 time.sleep(retry_delay * (attempt + 1))
-            else:
-                FileOpLogger.log("原子写入最终失败", dst=filepath,
-                                 result=f"重试{max_retries}次:{e}", level=logging.WARNING)
-                try:
-                    os.remove(tmp)
-                except Exception:
-                    pass
-                return False
+    finally:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                logging.warning("[NGBuffer] 临时文件清理失败 %s %s", tmp, exc)
     return False
 
 
@@ -1860,12 +1865,48 @@ def sync_and_move_board_packages(root_dir, src_base, dst_base, is_now_all_ok=Fal
 
 
 # ================= NGBuffer 读写 =================
-def _read_bytes(path):
+def _buffer_error(exc):
+    code = getattr(exc, 'winerror', None)
+    if code in (32, 33):
+        return f"共享冲突或文件锁，{exc}"
+    if code == 5 or isinstance(exc, PermissionError):
+        return f"访问被拒绝，若持续发生请检查共享和 NTFS 权限、文件占用及只读属性，{exc}"
+    return str(exc)
+
+
+def _shared_buffer_opener(path, flags):
+    # 普通 Windows open 不共享删除权限，轮询读句柄可能阻止设备或本进程替换 CSV。
+    import _winapi
+    import msvcrt
+    generic_read, share_read_write_delete, open_existing = 0x80000000, 7, 3
+    handle = _winapi.CreateFile(os.fsdecode(path), generic_read, share_read_write_delete,
+                                0, open_existing, 0, 0)
     try:
-        with open(path, 'rb') as f:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+
+
+def _read_buffer_once(path):
+    try:
+        with open(path, 'rb', opener=_shared_buffer_opener if os.name == 'nt' else None) as f:
             return f.read()
     except FileNotFoundError:
         return None
+
+
+def _read_bytes(path):
+    # 短暂占用最多额外等待 350ms。权限错误绝不能被当成空队列。
+    for delay in (0.05, 0.1, 0.2, None):
+        try:
+            return _read_buffer_once(path)
+        except OSError as exc:
+            if delay is None or not (isinstance(exc, PermissionError)
+                                     or getattr(exc, 'winerror', None) in (5, 32, 33)):
+                raise
+            logger.debug("[NGBuffer] 读取重试 %s，%.2f秒后再试 %s", path, delay, exc)
+            time.sleep(delay)
 
 
 def _parse_buffer(data):
@@ -2140,11 +2181,13 @@ class _Monitor:
                 if requested and (not records or stable):
                     self.request.clear()
                     self.samples.put(stable)
+                if last_error is not None:
+                    logger.info("[NGBuffer监控] 读取恢复 %s", self.buffer_src)
                 last_error = None
             except (OSError, ValueError) as exc:
                 seen.clear()
                 if str(exc) != last_error:
-                    logging.warning("[NGBuffer监控] 暂停取板，读取失败 %s: %s", self.buffer_src, exc)
+                    logging.warning("[NGBuffer监控] 暂停取板，读取失败 %s: %s", self.buffer_src, _buffer_error(exc))
                     last_error = str(exc)
             finally:
                 self.reader.set('空闲')
@@ -2328,6 +2371,7 @@ def _run_monitor(check, monitor, directory, resPath, okPath, ngPath, buffer_src,
     # 本地待回写批次独立于共享盘。重启时只补交未完成步骤。
     journal = 'ngbuffer_pending.json'
     pending = None
+    last_access_error = None
     if os.path.exists(journal):
         with open(journal, encoding='utf-8') as f:
             pending = json.load(f)
@@ -2341,12 +2385,23 @@ def _run_monitor(check, monitor, directory, resPath, okPath, ngPath, buffer_src,
             if pending is not None:
                 monitor.worker.set('NGBuffer回写')
                 with board_context(stage='NGBuffer回写'):
-                    if not os.path.exists(journal):
-                        _save_json_atomic(journal, pending)
-                    if not _deliver_batch(buffer_src, buffer_dst, pending, journal):
+                    try:
+                        if not os.path.exists(journal):
+                            _save_json_atomic(journal, pending)
+                        delivered = _deliver_batch(buffer_src, buffer_dst, pending, journal)
+                    except OSError as exc:
+                        if _buffer_error(exc) != last_access_error:
+                            last_access_error = _buffer_error(exc)
+                            logging.warning("[NGBuffer] 回写访问失败，保留批次，1秒后重试 %s", last_access_error)
+                        time.sleep(1)
+                        continue
+                    if not delivered:
                         logging.warning("[NGBuffer] 回写未完成，1秒后重试")
                         time.sleep(1)
                         continue
+                if last_access_error is not None:
+                    logger.info("[NGBuffer] 回写已恢复")
+                    last_access_error = None
                 pending = None
                 immediate = True
 

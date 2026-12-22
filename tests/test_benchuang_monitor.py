@@ -1,6 +1,7 @@
 """验证 Image 维护和 NGBuffer 消费的隔离，以及写回失败后的恢复。"""
 import json
 import logging
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -43,6 +44,69 @@ class MonitorTest(unittest.TestCase):
                 self.assertEqual(monitor.samples.get(timeout=2), [('0', self.first)])
             finally:
                 release.set()
+
+    def test_read_retries_access_denied_but_never_returns_empty_on_denial(self):
+        v2 = self.v2
+        locked = OSError('locked')
+        locked.winerror = 32
+        with patch.object(v2.time, 'sleep') as sleep, patch.object(
+                v2, '_read_buffer_once', side_effect=[PermissionError(), locked, b'data']):
+            self.assertEqual(v2._read_bytes(self.src), b'data')
+            self.assertEqual(sleep.call_count, 2)
+        with patch.object(v2.time, 'sleep'), patch.object(
+                v2, '_read_buffer_once', side_effect=PermissionError()) as read:
+            with self.assertRaises(PermissionError):
+                v2._read_bytes(self.src)
+            self.assertEqual(read.call_count, 4)
+        self.assertIsNone(v2._read_bytes(self.root / 'missing.csv'))
+
+    def test_denied_target_read_does_not_overwrite_destination_or_clear_source(self):
+        v2 = self.v2
+        dst = self.root / 'target.csv'
+        dst.write_text(self.header + '1, other@NG@\n')
+        self.src.write_text(self.header + f'0, {self.first}\n')
+        before = (dst.read_bytes(), self.src.read_bytes())
+        batch = dict(items=[(('0', self.first), True)], delivered=False)
+        with patch.object(v2.time, 'sleep'), patch.object(
+                v2, '_read_buffer_once', side_effect=PermissionError()):
+            with self.assertRaises(PermissionError):
+                v2._deliver_batch(str(self.src), str(dst), batch, str(self.root / 'pending.json'))
+        self.assertFalse(batch['delivered'])
+        self.assertEqual(before, (dst.read_bytes(), self.src.read_bytes()))
+
+    def test_locked_replace_rechecks_content_and_cleans_temp(self):
+        v2 = self.v2
+        original = self.src.read_bytes()
+        def concurrent_append(*args):
+            with self.src.open('a') as stream:
+                stream.write('1, other@NG@\n')
+            raise PermissionError('locked')
+        with patch.object(v2.time, 'sleep'), patch.object(
+                v2.os, 'replace', side_effect=concurrent_append) as replace:
+            self.assertFalse(v2._write_buffer(str(self.src), [], original))
+            self.assertEqual(replace.call_count, 1)
+        self.assertIn('other@NG@', self.src.read_text())
+        self.assertEqual(list(self.root.glob('.tmp_*.csv')), [])
+
+    @unittest.skipUnless(os.name == 'nt', '需要 Windows 文件共享语义')
+    def test_windows_read_handle_allows_device_replace(self):
+        replacement = self.root / 'device.csv'
+        replacement.write_bytes(b'new')
+        with open(self.src, 'rb', opener=self.v2._shared_buffer_opener) as reader:
+            replacement.replace(self.src)
+            self.assertEqual(reader.read(), self.header.encode().replace(b'\n', os.linesep.encode()))
+        self.assertEqual(self.v2._read_bytes(self.src), b'new')
+
+    def test_windows_opener_shares_delete_and_closes_handle_on_conversion_failure(self):
+        with patch.dict('sys.modules', {'_winapi': unittest.mock.Mock(), 'msvcrt': unittest.mock.Mock()}):
+            import _winapi
+            import msvcrt
+            _winapi.CreateFile.return_value = 42
+            msvcrt.open_osfhandle.side_effect = OSError('conversion failed')
+            with patch.object(self.v2.os, 'O_BINARY', 0, create=True), self.assertRaises(OSError):
+                self.v2._shared_buffer_opener('queue.csv', 0)
+            _winapi.CreateFile.assert_called_once_with('queue.csv', 0x80000000, 7, 0, 3, 0, 0)
+            _winapi.CloseHandle.assert_called_once_with(42)
 
     def test_replay_after_locked_source_keeps_concurrent_append(self):
         v2 = self.v2
