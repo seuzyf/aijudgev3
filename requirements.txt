@@ -5,4 +5,5 @@ PyQt5>=5.15,<6
 numpy
 opencv-python
 onnxruntime
+psutil>=5.9,<7
 openpyxl>=3.0

@@ -26,7 +26,9 @@ import numpy as np
 import onnxruntime as ort
 
 from sample_store import collect_sample, want_extra
+from benchuang_runtime import BoardLedger, ResourceLog, lower_scan_priority, measure, record_retry
 from benchuang_review import (
+    station_options,
     OBB_MODEL_NAME, ReviewModels, Stage as _Stage, check_cls as _check_cls,
     cls_score, decide_cls, log_heartbeat, match_rules as _match_rules,
 )
@@ -129,7 +131,7 @@ yolo_obb_session = None
 providers = ['CPUExecutionProvider']
 
 try:
-    yolo_obb_session = ort.InferenceSession("./model/benchuang_obb.onnx", providers=providers)
+    yolo_obb_session = ort.InferenceSession("./model/benchuang_obb.onnx", providers=providers, sess_options=station_options())
     logger.info("载入模型：奔创OBB检测模型 (ONNX) 成功")
 except Exception as e:
     logging.error(f"OBB模型加载失败: {e}")
@@ -374,7 +376,7 @@ def get_folder_signature(dir_path):
     return total_files, total_size, latest_mtime
 
 
-def wait_io_for_path(dir_path, base_lag):
+def wait_io_for_path(dir_path, base_lag, *, require_stable=False):
     sample_interval = max(0.2, float(base_lag))
     max_rounds = 3
     prev_sig = get_folder_signature(dir_path)
@@ -383,75 +385,28 @@ def wait_io_for_path(dir_path, base_lag):
         curr_sig = get_folder_signature(dir_path)
         if curr_sig == prev_sig:
             logger.debug(f"[IO稳定] 目录已稳定，可安全处理: {dir_path} (signature={curr_sig})")
-            return
+            return True
         prev_sig = curr_sig
+    if require_stable:
+        logging.warning("[IO稳定] 目录持续更新，保留源目录等待下一轮 %s", dir_path)
+        return False
     logging.warning(f"[IO稳定] 目录持续更新超过 {max_rounds * sample_interval:.1f}s，为避免长期阻塞仍继续处理: {dir_path}")
 
 
-# ================= OK 板持久化 =================
-_OK_HANDLED_FILE = 'ok_handled.json'
-_ok_handled_cache = None
-
-
-def _load_ok_handled():
-    global _ok_handled_cache
-    if _ok_handled_cache is None:
-        try:
-            if os.path.exists(_OK_HANDLED_FILE):
-                with open(_OK_HANDLED_FILE, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                _ok_handled_cache = {str(k): float(v) for k, v in data.items()}
-            else:
-                _ok_handled_cache = {}
-        except Exception as e:
-            logging.warning(f"加载已处理 OK 板记录失败: {e}")
-            _ok_handled_cache = {}
-    return _ok_handled_cache
+# 台账仅由复判主线程访问，队列为空时不查库。
+_ledger = None
+_NGBUFFER_CONSUMED_MAX_AGE = 7 * 86400
 
 
 def _mark_ok_board_handled(timestamp):
-    if not timestamp:
-        return
-    d = _load_ok_handled()
-    d[str(timestamp)] = time.time()
-    cutoff = time.time() - 7 * 86400
-    for k in list(d.keys()):
-        if d[k] < cutoff:
-            d.pop(k, None)
-    try:
-        with open(_OK_HANDLED_FILE, 'w', encoding='utf-8') as f:
-            json.dump(d, f)
-        logger.debug(f"[OK板同步] 已标记 OK 板时间戳: {timestamp}")
-    except Exception as e:
-        logging.warning(f"保存已处理 OK 板记录失败: {e}")
+    if timestamp:
+        _ledger.save('ok', [str(timestamp)])
+        logger.debug("[OK板同步] 已标记 OK 板时间戳: %s", timestamp)
 
 
 def _is_ok_board_handled(timestamp):
-    if not timestamp:
-        return False
-    return str(timestamp) in _load_ok_handled()
-
-
-# ================= NGBuffer 消费台账 =================
-_NGBUFFER_CONSUMED_FILE = 'ngbuffer_consumed.json'
-_NGBUFFER_CONSUMED_MAX_AGE = 7 * 86400
-_ngbuffer_consumed_cache = None
-
-
-def _load_ngbuffer_consumed():
-    global _ngbuffer_consumed_cache
-    if _ngbuffer_consumed_cache is None:
-        try:
-            if os.path.exists(_NGBUFFER_CONSUMED_FILE):
-                with open(_NGBUFFER_CONSUMED_FILE, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                _ngbuffer_consumed_cache = {str(k): float(v) for k, v in data.items()}
-            else:
-                _ngbuffer_consumed_cache = {}
-        except Exception as e:
-            logging.warning(f"加载 NGBuffer 消费台账失败: {e}")
-            _ngbuffer_consumed_cache = {}
-    return _ngbuffer_consumed_cache
+    saved = _ledger.lookup('ok', str(timestamp)) if timestamp else None
+    return saved is not None and time.time() - saved < 7 * 86400
 
 
 def _inspection_id(buffer_src, bp):
@@ -463,31 +418,19 @@ def _inspection_id(buffer_src, bp):
 
 
 def _mark_ngbuffer_consumed(records, buffer_src):
-    d = _load_ngbuffer_consumed()
-    now = time.time()
-    for _, bp in records:
-        d[_inspection_id(buffer_src, bp)] = now
-    cutoff = now - _NGBUFFER_CONSUMED_MAX_AGE
-    for k in list(d.keys()):
-        if d[k] <= cutoff:
-            d.pop(k, None)
-    try:
-        _save_json_atomic(_NGBUFFER_CONSUMED_FILE, d)
-    except Exception as e:
-        logging.warning(f"保存 NGBuffer 消费台账失败: {e}")
+    _ledger.save('queue', (_inspection_id(buffer_src, bp) for _, bp in records))
 
 
 def _pending_inspections(records, buffer_src, reported):
-    ledger = _load_ngbuffer_consumed()
     now = time.time()
     pending, skipped = [], set()
     for key, bp in records:
         identity = _inspection_id(buffer_src, bp)
-        saved = ledger.get(identity)
+        saved = _ledger.lookup('queue', identity)
         if saved is None:
             # 旧版没有记录输入目录，只在原始键完整命中且仍有效时兼容。
             legacy = _hashlib.md5(f"{key}|{bp}".encode('utf-8', errors='ignore')).hexdigest()
-            saved = ledger.get(legacy)
+            saved = _ledger.lookup('queue', legacy)
         if saved is None or not 0 <= now - saved < _NGBUFFER_CONSUMED_MAX_AGE:
             pending.append((key, bp))
             continue
@@ -600,23 +543,8 @@ def _check_board_complete(src_path, dst_path):
     return (len(missing) == 0, missing)
 
 
-def remove_empty_dirs(path, stop_path):
-    try:
-        path = os.path.abspath(path)
-        stop_path = os.path.abspath(stop_path)
-        current = os.path.dirname(path)
-        while current and current.startswith(stop_path) and current != stop_path:
-            if os.path.exists(current) and os.path.isdir(current) and not os.listdir(current):
-                os.rmdir(current)
-                logger.debug(f"已自动向上清理空单板层级目录: {current}")
-                current = os.path.dirname(current)
-            else:
-                break
-    except Exception as e:
-        logging.error(f"清理单板空目录机制报错: {e}")
-
-
-def _clean_source_board(src_path, src_base):
+# 只删除单板目录，保留设备的 Image、产品和批次等父目录。
+def _clean_source_board(src_path):
     if not os.path.exists(src_path):
         return True
 
@@ -625,7 +553,6 @@ def _clean_source_board(src_path, src_base):
             shutil.rmtree(src_path)
             if not os.path.exists(src_path):
                 FileOpLogger.log("清理源目录成功", src=src_path)
-                remove_empty_dirs(src_path, src_base)
                 return True
         except Exception as e:
             FileOpLogger.log("清理源目录重试", src=src_path,
@@ -661,7 +588,6 @@ def _clean_source_board(src_path, src_base):
     if not os.path.exists(src_path):
         FileOpLogger.log("清理源目录成功(逐个)", src=src_path,
                          extra=f"删文件={deleted_files}")
-        remove_empty_dirs(src_path, src_base)
         return True
 
     FileOpLogger.log("源清理失败", src=src_path,
@@ -764,31 +690,58 @@ def _atomic_write_text(filepath, content, expected, encoding='utf-8-sig', max_re
     return False
 
 
-def copy_image_with_suffix(src_path, dest_folder, ngtype, result, device_code=None, ref_id=None):
-    base_name, ext = os.path.splitext(os.path.basename(src_path))
-    ngtype_safe = str(ngtype).replace('/', '')
-    if device_code:
-        safe_device_code = device_code.replace('@', '_').replace('/', '_')
-        base_filename = f"{base_name}_{safe_device_code}_{ngtype_safe}_{result}{ext}"
-    else:
-        base_filename = f"{base_name}_{ngtype_safe}_{result}{ext}"
+@lru_cache(maxsize=4096)
+def _collection_index(folder, stem, ext):
+    # 重启后通过倍增和二分定位空闲编号，避免每次从 1 查到几千。
+    def occupied(i):
+        suffix = f"_{i}" if i else ""
+        return os.path.exists(os.path.join(folder, stem + suffix + ext))
 
-    dest_path = os.path.join(dest_folder, base_filename)
-    counter = 1
-    while os.path.exists(dest_path):
-        if device_code:
-            new_filename = f"{base_name}_{safe_device_code}_{ngtype_safe}_{result}_{counter}{ext}"
+    if not occupied(0):
+        return [0]
+    lo, hi = 0, 1
+    while occupied(hi):
+        lo, hi = hi, hi * 2
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if occupied(mid):
+            lo = mid
         else:
-            new_filename = f"{base_name}_{ngtype_safe}_{result}_{counter}{ext}"
-        dest_path = os.path.join(dest_folder, new_filename)
-        counter += 1
+            hi = mid
+    return [hi]
 
-    if FS.copy2(src_path, dest_path):
-        return os.path.basename(dest_path)
-    else:
-        ref_info = f" (位号: {ref_id})" if ref_id else ""
-        logging.warning(f"[复制落盘] 失败: {src_path} -> {dest_path}{ref_info}")
-        return base_filename
+
+def copy_image_with_suffix(src_path, dest_folder, ngtype, result, device_code=None, ref_id=None, raw=None):
+    name, ext = os.path.splitext(os.path.basename(src_path))
+    if device_code:
+        name += '_' + device_code.replace('@', '_').replace('/', '_')
+    stem = f"{name}_{str(ngtype).replace('/', '')}_{result}"
+    index = _collection_index(dest_folder, stem, ext)
+    while True:
+        suffix = f"_{index[0]}" if index[0] else ""
+        filename = stem + suffix + ext
+        dest = os.path.join(dest_folder, filename)
+        created = False
+        try:
+            with open(dest, 'xb') as output:
+                created = True
+                if raw is None:
+                    with open(src_path, 'rb') as source:
+                        shutil.copyfileobj(source, output)
+                else:
+                    output.write(raw)
+            index[0] += 1
+            return filename
+        except FileExistsError:
+            index[0] += 1
+        except OSError as exc:
+            logging.warning("[采集] 写入原图失败 位号=%s %s %s", ref_id, dest, exc)
+            if created:
+                try:
+                    os.unlink(dest)
+                except OSError as cleanup_error:
+                    logging.warning("[采集] 清理不完整文件失败 %s", cleanup_error)
+            return None
 
 
 # ================= ResultData / ShopFloor =================
@@ -1534,7 +1487,8 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                 dest_collect_folder = okPath if part_final_check == "AIOK" else ngPath
                 actual_filename = copy_image_with_suffix(
                     image_path, dest_collect_folder, part_algo_log, part_final_res,
-                    device_code=f"{safe_part_code}_{safe_ref_id}", ref_id=ref_id)
+                    device_code=f"{safe_part_code}_{safe_ref_id}", ref_id=ref_id,
+                    raw=original[0] if original else None)
             if actual_filename:
                 image_name_for_csv = actual_filename
             else:
@@ -1804,11 +1758,11 @@ def sync_and_move_board_packages(root_dir, src_base, dst_base, is_now_all_ok=Fal
                 if complete:
                     FileOpLogger.log("防重复：维修站已完整，仅清源", src=src_path, dst=target_dir)
                     if delete_source:
-                        if not _clean_source_board(src_path, src_base):
+                        if not _clean_source_board(src_path):
                             all_source_cleaned = False
                         src_temp = os.path.normpath(os.path.join(src_base, rel.replace("Image", "TempInspResult", 1)))
                         if os.path.exists(src_temp):
-                            if not _clean_source_board(src_temp, os.path.join(src_base, "TempInspResult")):
+                            if not _clean_source_board(src_temp):
                                 all_source_cleaned = False
                     continue
                 else:
@@ -1853,7 +1807,7 @@ def sync_and_move_board_packages(root_dir, src_base, dst_base, is_now_all_ok=Fal
                     continue
 
             if delete_source and is_image_path:
-                if not _clean_source_board(src_path, src_base):
+                if not _clean_source_board(src_path):
                     all_source_cleaned = False
 
         except Exception as e:
@@ -1875,6 +1829,8 @@ _retry_warning_lock = threading.Lock()
 
 
 def _retry_warning(stage, path, exc):
+    if stage.startswith("NGBuffer"):
+        record_retry()
     key = (stage, os.fspath(path))
     now = time.monotonic()
     with _retry_warning_lock:
@@ -1910,6 +1866,7 @@ def _shared_buffer_opener(path, flags):
         raise
 
 
+@measure('NGBuffer读取')
 def _read_buffer_once(path):
     try:
         with open(path, 'rb', opener=_shared_buffer_opener if os.name == 'nt' else None) as f:
@@ -2000,9 +1957,9 @@ def sync_resultdata_for_board(timestamp, directory, resPath):
     if safe_copytree_with_retry(src, dst):
         time.sleep(0.3)
         _safe_remove_tree(src)
-        remove_empty_dirs(src, os.path.join(directory, 'ResultData'))
 
 
+@measure('NGBuffer写入')
 def _write_buffer(path, records, expected):
     text = "Key, Board path\n" + ''.join(f"{k}, {bp}\n" for k, bp in records)
     return _atomic_write_text(path, text, expected)
@@ -2081,21 +2038,40 @@ def _subdirs(path):
         return []
 
 
-def _scan_image_root_manual(image_root):
+def _scan_image_root_manual(image_root, cache=None):
+    # 每轮仍检查单板标记。仅复用未变化的父目录列表，每 30 秒强制刷新。
+    seen = set()
+
+    def children(path):
+        if cache is None:
+            return _subdirs(path)
+        seen.add(path)
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except OSError:
+            cache.pop(path, None)
+            return _subdirs(path)
+        if path not in cache or cache[path][0] != stamp:
+            cache[path] = stamp, _subdirs(path)
+        return cache[path][1]
+
     boards = []
-    for group in _subdirs(image_root):
-        for product in _subdirs(group.path):
-            for child in _subdirs(product.path):
+    for group in children(image_root):
+        for product in children(group.path):
+            for child in children(product.path):
                 if _is_timestamp(child.name):
                     boards.append((child.name, child.path))
                     continue
-                for board in _subdirs(child.path):
+                for board in children(child.path):
                     if _is_timestamp(board.name):
                         boards.append((board.name, board.path))
+    if cache is not None:
+        for path in cache.keys() - seen:
+            del cache[path]
     return sorted(boards)
 
 
-def _move_orphan_board(src_dir, dst_dir, src_base):
+def _move_orphan_board(src_dir, dst_dir):
     if not os.path.isdir(src_dir):
         return True
     FS.makedirs(dst_dir)
@@ -2126,7 +2102,7 @@ def _move_orphan_board(src_dir, dst_dir, src_base):
     if failed > 0:
         FileOpLogger.log("孤儿板保留源", src=src_dir, result=f"{failed}个失败", level=logging.WARNING)
         return False
-    return _clean_source_board(src_dir, src_base)
+    return _clean_source_board(src_dir)
 
 
 POLL_SECONDS = 0.5
@@ -2163,7 +2139,7 @@ class _Monitor:
             thread.join(timeout=1)
 
     def _heartbeat(self):
-        log_heartbeat(self.stop, (self.reader, self.worker, self.scanner), HEARTBEAT_SECONDS)
+        log_heartbeat(self.stop, (self.reader, self.worker, self.scanner), HEARTBEAT_SECONDS, ResourceLog().sample)
 
     def next_records(self, immediate=False):
         # 仅接收请求发出后开始读取的快照，避免搬运期间排队的旧记录。
@@ -2217,12 +2193,23 @@ class _Monitor:
 
     def _scan_boards(self):
         global _board_index
+        lower_scan_priority()
+        cache = {}
+        next_full = 0
         next_backlog = next_residual = 0
         next_diag = time.monotonic() + 300
         while not self.stop.is_set():
             try:
                 self.scanner.set('枚举Image')
-                boards = _scan_image_root_manual(self.image_root)
+                started = time.monotonic()
+                full = started >= next_full
+                if full:
+                    cache.clear()
+                    next_full = started + 30
+                boards = _scan_image_root_manual(self.image_root, cache)
+                if full or time.monotonic() - started > 1:
+                    logger.debug("[性能] Image枚举 全量=%s 父目录=%d 单板=%d 耗时=%.3fs",
+                                 full, len(cache), len(boards), time.monotonic() - started)
                 _board_index = {(self.image_root, ts): path for ts, path in boards}
                 now = time.monotonic()
                 residual_due = now >= next_residual
@@ -2290,7 +2277,10 @@ def _handle_candidate(candidate, directory, resPath, buffer_src, lag):
     dst = os.path.join(resPath, 'Image', rel)
     temp = os.path.join(directory, 'TempInspResult', rel)
     with board_context(ts, stage=kind):
-        wait_io_for_path(path, lag)
+        if kind == '原生OK':
+            wait_io_for_path(path, lag)
+        elif not wait_io_for_path(path, lag, require_stable=True):
+            return
         # 后台清单可能已过期，搬运前复核队列、标记和静置时间。
         with os.scandir(path) as entries:
             names = {os.path.normcase(entry.name) for entry in entries if entry.is_file()}
@@ -2317,7 +2307,7 @@ def _handle_candidate(candidate, directory, resPath, buffer_src, lag):
             return
         logger.debug("[%s] 搬运 %s", kind, path)
         if kind == '孤儿':
-            cleaned = _move_orphan_board(path, dst, src_base=image_root)
+            cleaned = _move_orphan_board(path, dst)
         else:
             cleaned = sync_and_move_board_packages(path, directory, resPath,
                                                    is_now_all_ok=False, delete_source=True)
@@ -2328,7 +2318,7 @@ def _handle_candidate(candidate, directory, resPath, buffer_src, lag):
                 target = os.path.join(resPath, 'TempInspResult', rel)
                 if not safe_copytree_with_retry(temp, target):
                     return
-            _clean_source_board(temp, os.path.join(directory, 'TempInspResult'))
+            _clean_source_board(temp)
         sync_resultdata_for_board(ts, directory, resPath)
         if kind == '原生OK':
             _mark_ok_board_handled(ts)
@@ -2389,12 +2379,21 @@ def process_all_files(check, directory, resPath):
                 else:
                     logging.exception("[启动] 共享目录暂不可用，3秒后重试")
                 time.sleep(3)
-        sync_non_board_files(directory, resPath)
+        global _ledger
         try:
+            _ledger = BoardLedger(os.getcwd())
+        except Exception:
+            logging.exception("[台账] 初始化失败，请检查程序目录写权限及原有台账，保留设备数据")
+            raise
+        try:
+            sync_non_board_files(directory, resPath)
             _run_monitor(check, monitor, directory, resPath, okPath, ngPath, buffer_src, buffer_dst, review_models)
         except Exception:
             logging.exception("[监控] 启动失败，请检查待回写记录和路径")
             raise
+        finally:
+            _ledger.close()
+            _ledger = None
 
 
 def _run_monitor(check, monitor, directory, resPath, okPath, ngPath, buffer_src, buffer_dst, review_models):
@@ -2486,7 +2485,6 @@ def _cleanup_temp_insp_result(directory, image_dir, src_image_base):
     if os.path.exists(temp_dir):
         try:
             FS.rmtree(temp_dir, ignore_errors=True)
-            remove_empty_dirs(temp_dir, temp_root)
         except Exception as e:
             logging.warning(f"清理 TempInspResult 失败: {e}")
 
@@ -2496,6 +2494,10 @@ def _process_records(records, records_to_append, pending_ok_files, ng_skip_until
     okrange, collect, lag, debug, shopfloor_dir, max_ng_windows = config
     ok_records = [r for r in records if '@OK@' in r[1]]
     ng_records = [r for r in records if '@OK@' not in r[1]]
+    now = time.time()
+    for stamp, until in list(ng_skip_until.items()):
+        if until <= now:
+            del ng_skip_until[stamp]
 
     if ok_records:
         logger.debug(f"[OK批量] 本轮处理 {len(ok_records)} 条 @OK@ 记录")
@@ -2564,7 +2566,11 @@ def _process_records(records, records_to_append, pending_ok_files, ng_skip_until
         now_ts_check = time.time()
         processable_ng = []
         pending_ng = []
+        grouped = {}
         for rec in ng_records:
+            grouped.setdefault(rec[1], []).append(rec)
+        for duplicates in grouped.values():
+            rec = duplicates[0]
             _ts = parse_ngbuffer_record(rec)
             if _ts and _ts in ng_skip_until and now_ts_check < ng_skip_until[_ts]:
                 pending_ng.append(rec)
@@ -2583,7 +2589,7 @@ def _process_records(records, records_to_append, pending_ok_files, ng_skip_until
             monitor.worker.set(f'定位单板 {timestamp}')
             with board_context(timestamp or '-', stage='NG批量'):
                 if not timestamp:
-                    records_to_append.append((rec, False))
+                    records_to_append.extend((item, False) for item in grouped[rec[1]])
                     continue
 
                 image_dir = None
@@ -2617,7 +2623,19 @@ def _process_records(records, records_to_append, pending_ok_files, ng_skip_until
                     continue
 
                 monitor.worker.set(f'单板稳定检测 {timestamp}')
-                wait_io_for_path(image_dir, lag)
+                if not wait_io_for_path(image_dir, lag, require_stable=True):
+                    ng_skip_until[timestamp] = time.time() + 5
+                    continue
+
+                # 取板和处理之间设备可能已更新队列。只在 NG 复判前复查，避免旧快照搬错板。
+                try:
+                    latest = _parse_buffer(_read_bytes(monitor.buffer_src))
+                except (OSError, ValueError) as exc:
+                    _retry_warning("NGBuffer复判前复查", monitor.buffer_src, exc)
+                    break
+                if not any(bp == rec[1] for _, bp in latest):
+                    logger.debug("[NG批量] 队列已变化，跳过旧记录 %s", timestamp)
+                    continue
 
                 if debug == 1:
                     is_now_all_ok = False
@@ -2652,6 +2670,6 @@ def _process_records(records, records_to_append, pending_ok_files, ng_skip_until
                         continue
                     _cleanup_temp_insp_result(directory, image_dir, src_image_base)
 
-                records_to_append.append((rec, is_now_all_ok))
+                records_to_append.extend((item, is_now_all_ok) for item in grouped[rec[1]])
 
                 _mark_ok_board_handled(timestamp)

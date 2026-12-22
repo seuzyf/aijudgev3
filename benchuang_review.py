@@ -135,6 +135,16 @@ def match_rules(rules, *fields):
 CLS_IMG_SIZE = 224
 
 
+def station_options():
+    # 现场设备与 AOI 共用 CPU，空闲会话不自旋。
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return options
+
+
 class ReviewModels:
     """仅缓存规则表中的 _cls 和 _cls_类别 二分类模型。"""
 
@@ -144,13 +154,13 @@ class ReviewModels:
         self.smt = smt
         self.cache = {}
 
-    @staticmethod
-    def _load(path):
+    def _load(self, path):
         if not re.search(r'_cls(?:_.+)?\.onnx$', path.name, re.IGNORECASE):
             logging.error("[复判模型] 不支持的二分类文件名 %s，相关窗口保留 NG", path)
             return None
         try:
-            session = ort.InferenceSession(str(path), providers=['CPUExecutionProvider'])
+            session = ort.InferenceSession(str(path), providers=['CPUExecutionProvider'],
+                                           sess_options=None if self.smt else station_options())
             outputs = session.get_outputs()
             logits = next((o for o in outputs if o.name == 'logits_defect'), outputs[0])
             shape = logits.shape or []
@@ -252,9 +262,11 @@ class Stage:
         return f"{self.name}={label}({time.monotonic() - started:.1f}s)"
 
 
-def log_heartbeat(stop, stages, interval=10):
+def log_heartbeat(stop, stages, interval=10, sample=None):
     next_heartbeat = time.monotonic() + interval
     warned = {}
+    if sample:
+        sample()
     while not stop.wait(min(1, interval)):
         now = time.monotonic()
         for stage in stages:
@@ -263,5 +275,7 @@ def log_heartbeat(stop, stages, interval=10):
                 logging.warning("[慢操作] %s %s 已持续%.1fs", stage.name, label, now - started)
                 warned[stage] = started
         if now >= next_heartbeat:
+            if sample:
+                sample()
             logger.debug("[心跳] %s", ' '.join(stage.describe() for stage in stages))
             next_heartbeat = now + interval

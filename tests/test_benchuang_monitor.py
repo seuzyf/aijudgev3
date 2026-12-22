@@ -27,7 +27,7 @@ class MonitorTest(unittest.TestCase):
         v2 = self.v2
         entered, release = threading.Event(), threading.Event()
 
-        def scan(path):
+        def scan(path, cache):
             entered.set()
             release.wait(5)
             return []
@@ -156,8 +156,7 @@ class MonitorTest(unittest.TestCase):
         with self.src.open('a') as out:
             out.write('1, 20261216010102@NG@\n')
         pending = json.loads(Path(journal).read_text(encoding='utf-8'))
-        with patch.object(v2, '_ngbuffer_consumed_cache', {}), \
-                patch.object(v2, '_NGBUFFER_CONSUMED_FILE', str(self.root/'consumed.json')):
+        with patch.object(v2, '_ledger', self.ledger()):
             self.assertTrue(v2._deliver_batch(src, dst, pending, journal))
             self.assertEqual(v2._pending_inspections([('0', self.first)], src, set()), [])
         self.assertFalse(Path(journal).exists())
@@ -169,12 +168,11 @@ class MonitorTest(unittest.TestCase):
         first = ('0', self.first + 'BOARD123')
         retest = ('0', '20261216010102@NG@BOARD123')
         other = ('0', self.first + 'BOARD456')
-        ledger = self.root / 'consumed.json'
-        with patch.object(v2, '_ngbuffer_consumed_cache', {}), \
-                patch.object(v2, '_NGBUFFER_CONSUMED_FILE', str(ledger)):
+        with patch.object(v2, '_ledger', self.ledger()):
             v2._mark_ngbuffer_consumed([first], self.src)
-            self.assertIn('20261216010101:', ledger.read_text())
-            v2._ngbuffer_consumed_cache = None
+            v2._ledger.close()
+            v2._ledger = self.ledger()
+            self.assertIsNotNone(v2._ledger.lookup('queue', v2._inspection_id(self.src, first[1])))
             reported = set()
             with self.assertLogs(v2.logger, 'INFO') as logs:
                 for _ in range(2):
@@ -192,7 +190,135 @@ class MonitorTest(unittest.TestCase):
         v2 = self.v2
         row = ('0', self.first)
         old = hashlib.md5('|'.join(row).encode()).hexdigest()
-        with patch.object(v2, '_ngbuffer_consumed_cache', {old: time.time()}):
+        now = time.time()
+        (self.root/'ngbuffer_consumed.json').write_text(json.dumps({old: now}))
+        (self.root/'ok_handled.json').write_text(json.dumps({'20261216010101': now}))
+        with patch.object(v2, '_ledger', self.ledger()):
+            self.assertTrue(v2._is_ok_board_handled('20261216010101'))
             self.assertEqual(v2._pending_inspections([row], self.src, set()), [])
-            v2._ngbuffer_consumed_cache[old] -= 8 * 86400
-            self.assertEqual(v2._pending_inspections([row], self.src, set()), [row])
+            with patch.object(time, 'time', return_value=now + 8 * 86400):
+                self.assertFalse(v2._is_ok_board_handled('20261216010101'))
+                self.assertEqual(v2._pending_inspections([row], self.src, set()), [row])
+                v2._mark_ok_board_handled('20261216010102')
+            v2._ledger.close()
+            v2._ledger = self.ledger()
+            self.assertIsNone(v2._ledger.lookup('queue', old))
+
+    def ledger(self):
+        ledger = self.v2.BoardLedger(self.root)
+        self.addCleanup(ledger.close)
+        return ledger
+
+    def test_incremental_scan_checks_new_boards_and_preserves_parents(self):
+        v2 = self.v2
+        image = self.root / 'Image'
+        lot = image / 'group' / 'product' / 'lot'
+        lot.mkdir(parents=True)
+        cache = {}
+        self.assertEqual(v2._scan_image_root_manual(str(image), cache), [])
+        with patch.object(v2, '_subdirs', wraps=v2._subdirs) as scan:
+            self.assertEqual(v2._scan_image_root_manual(str(image), cache), [])
+            scan.assert_not_called()
+        board = lot / '20261216010101'
+        board.mkdir()
+        os.utime(lot, (1000000, 1000000))
+        self.assertEqual(v2._scan_image_root_manual(str(image), cache), [(board.name, str(board))])
+        self.assertTrue(v2._clean_source_board(str(board)))
+        self.assertTrue(lot.is_dir())
+        self.assertFalse(board.exists())
+
+    def test_still_writing_ng_is_deferred_and_duplicate_rows_share_one_review(self):
+        v2 = self.v2
+        records = [('0', self.first), ('3', self.first)]
+        board = self.root / 'Image' / self.first[:14]
+        board.mkdir(parents=True)
+        (board/'Total result NG.xml').write_text('<total/>')
+        done, cooldown = [], {}
+        with patch.object(v2, '_ledger', self.ledger()), patch.object(v2.time, 'sleep'), \
+                patch.object(v2, 'get_folder_signature', side_effect=[1, 2, 3, 4, 4, 4, 4, 4]), \
+                patch.object(v2, 'process_single_xml', return_value=False) as infer, \
+                patch.object(v2, 'sync_and_move_board_packages', return_value=True) as move:
+            args = (records, done, {}, cooldown, unittest.mock.Mock(buffer_src=self.src), str(self.root),
+                    str(self.root/'dst'), '', '', (.8, 0, 1, 0, '', 0), None)
+            v2._process_records(*args)
+            self.assertFalse(done)
+            self.assertIn(board.name, cooldown)
+            move.assert_not_called()
+            infer.assert_not_called()
+            cooldown.clear()
+            v2._process_records(*args)
+            move.assert_not_called()
+            infer.assert_not_called()
+            self.src.write_text(self.header + f'0, {self.first}\n3, {self.first}\n')
+            v2._process_records(*args)
+            move.assert_called_once()
+            infer.assert_called_once()
+            self.assertEqual(done, [(row, False) for row in records])
+
+    def test_original_ok_candidate_still_moves_without_queue_entry(self):
+        v2 = self.v2
+        folder = self.root / 'Image' / '20261216010101'
+        folder.mkdir(parents=True)
+        (folder/'Total result OK.xml').touch()
+        with patch.object(v2, '_ledger', self.ledger()), patch.object(v2, 'wait_io_for_path') as wait, \
+                patch.object(v2, 'sync_resultdata_for_board'), \
+                patch.object(v2, 'sync_and_move_board_packages', return_value=True) as move:
+            v2._handle_candidate(('原生OK', folder.name, str(folder)), str(self.root),
+                                 str(self.root/'dst'), str(self.src), 1)
+            wait.assert_called_once_with(str(folder), 1)
+            move.assert_called_once()
+            self.assertTrue(v2._is_ok_board_handled(folder.name))
+
+    def test_queue_ok_moves_once_and_keeps_equipment_directories(self):
+        v2 = self.v2
+        stamp = '20261216010101'
+        rel = Path('group/product/lot') / stamp
+        dst = self.root / 'out'
+        board = self.root / 'Image' / rel
+        temp = self.root / 'TempInspResult' / rel
+        data = self.root / 'ResultData' / stamp
+        for folder in (board, temp, data):
+            folder.mkdir(parents=True)
+        (board/'Total result OK.xml').write_text('<ok/>')
+        (temp/'a.txt').write_text('a')
+        (data/'b.txt').write_text('b')
+        rows = [('0', stamp+'@OK@')]
+        done = []
+        with patch.object(v2, '_ledger', self.ledger()), patch.object(v2.time, 'sleep'), \
+                patch.object(v2, 'wait_io_for_path', wraps=v2.wait_io_for_path) as wait:
+            for _ in range(2):
+                v2._process_records(rows, done, {}, {}, unittest.mock.Mock(), str(self.root),
+                                    str(dst), '', '', (.8, 0, 1, 0, '', 0), None)
+            wait.assert_called_once_with(str(board), 1)
+            self.assertEqual(done, [(rows[0], True)] * 2)
+        for folder in (board, temp, data):
+            self.assertFalse(folder.exists())
+            self.assertTrue(folder.parent.is_dir())
+        self.assertEqual((dst/'Image'/rel/'Total result OK.xml').read_text(), '<ok/>')
+        self.assertEqual((dst/'TempInspResult'/rel/'a.txt').read_text(), 'a')
+        self.assertEqual((dst/'ResultData'/stamp/'b.txt').read_text(), 'b')
+
+    def test_collection_reuses_original_bytes(self):
+        v2 = self.v2
+        with patch.object(v2.FS, 'copy2') as copy:
+            name = v2.copy_image_with_suffix('missing.jpg', self.root, 'cls', 'OK', raw=b'image')
+            self.assertEqual((self.root/name).read_bytes(), b'image')
+            copy.assert_not_called()
+            (self.root/'missing_cls_OK_1.jpg').write_bytes(b'other')
+            next_name = v2.copy_image_with_suffix('missing.jpg', self.root, 'cls', 'OK', raw=b'second')
+            self.assertEqual(next_name, 'missing_cls_OK_2.jpg')
+            self.assertEqual((self.root/'missing_cls_OK_1.jpg').read_bytes(), b'other')
+            self.assertEqual((self.root/next_name).read_bytes(), b'second')
+
+    def test_station_resources_and_session_options(self):
+        from benchuang_runtime import ResourceLog
+        opts = self.v2.station_options()
+        self.assertEqual((opts.intra_op_num_threads, opts.inter_op_num_threads), (2, 1))
+        for group in ('intra', 'inter'):
+            self.assertEqual(opts.get_session_config_entry('session.' + group + '_op.allow_spinning'), '0')
+        monitor = ResourceLog()
+        monitor.sample()
+        monitor.next_sample = 0
+        with self.assertLogs('aoi.benchuang_runtime', 'DEBUG') as logs:
+            monitor.sample()
+        self.assertIn('RSS=', logs.output[0])

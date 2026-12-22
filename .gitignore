@@ -30,3 +30,5 @@ __pycache__/
 /training_runs/
 /training_env/
 /station_sync.json
+
+/benchuang_boards.sqlite3*
