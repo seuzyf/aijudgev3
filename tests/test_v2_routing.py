@@ -53,3 +53,39 @@ class V2RoutingTest(unittest.TestCase):
         self.assertTrue(self.review(allowed, 1))
         self.assertFalse(self.review(allowed + self.part(2, 'SCN', [(1, 1)]), 1))
         self.assertEqual([p.findtext('ID') for p in ET.parse(self.xml).findall('PartData')], ['2'])
+
+    def test_type6_record_uses_selected_model_and_explains_overlap(self):
+        import cv2
+        import numpy as np
+        import sample_store
+        from sample_view import CLS_SCOPE, OBB_SCOPE
+
+        v2 = self.v2
+        db = sample_store.connect(self.root / 'review.sqlite3')
+        self.addCleanup(db.close)
+        cv2.imwrite(str(self.root / '1@1.jpg'), np.zeros((20, 20, 3), np.uint8))
+        with patch.object(v2, 'yolo_obb_session', object()), \
+                patch.object(v2, '_resolve_inspection_angles', return_value=(0, 90)), \
+                patch.object(v2, '_check_obb_angle', return_value=(False, 'angle_ng')) as obb, \
+                patch.object(v2, 'cls_score', return_value=(.25, '')) as cls, \
+                patch.object(v2, 'publish'), patch.object(v2, 'write_to_history'), \
+                patch.object(v2, 'copy_image_with_suffix'), \
+                patch.object(v2, 'collect_sample', side_effect=lambda **kw: sample_store.record(db, **kw)):
+            for package in ('SOP', 'SOP-SC'):
+                self.xml.write_text('<total>' + self.part(1, package, [(1, 6)]) + '</total>')
+                v2.process_single_xml(str(self.xml), str(self.root), .8, 1,
+                                      '', '', '', str(self.root), str(self.root), self.models)
+            obb.assert_called_once()
+            cls.assert_called_once()
+
+        sql = """SELECT s.hash,s.model,o.package,o.defect,o.note FROM samples s
+                 JOIN observations o ON o.sample=s.id WHERE """
+        binary, = db.execute(sql + CLS_SCOPE)
+        rotated, = db.execute(sql + OBB_SCOPE)
+        self.assertEqual(binary['hash'], rotated['hash'])
+        self.assertEqual(tuple(binary)[1:4], ('benchuang_cls_RC.onnx', 'SOP-SC', 'Type6'))
+        self.assertIn('采用第3行', binary['note'])
+        self.assertIn('未采用 第5行 benchuang_obb.onnx', binary['note'])
+        self.assertEqual(tuple(rotated)[1:4], ('benchuang_obb.onnx', 'SOP', 'Type6'))
+        self.assertIn('采用第5行', rotated['note'])
+        self.assertNotIn('未采用', rotated['note'])

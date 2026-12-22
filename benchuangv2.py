@@ -1319,7 +1319,8 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
         ref_id = fields.get('refid', '')
         part_code_from_xml = fields.get('partcode', '')
         package_name = fields.get('packagename', '')
-        models = _match_rules(rules, ref_id, part_code_from_xml, package_name)
+        rule_trace = {}
+        models = _match_rules(rules, ref_id, part_code_from_xml, package_name, trace=rule_trace)
         if not models:
             if collect and want_extra():
                 try:
@@ -1429,6 +1430,10 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                     else:
                         is_ok, note = _check_cls(img_for_dim, threshold=threshold, cls_session=sessions[model])
 
+                    route_note = rule_trace[algo_type]
+                    logger.debug("[复判选模] 板=%s 器件=%s@%s 位号=%s 料号=%s 封装=%s 窗口=%s Type%s %s",
+                                 os.path.basename(folder_path), parent_id, part_id, ref_id,
+                                 part_code_from_xml, package_name, win_id, algo_type, route_note)
                     if original:
                         kind = 'OBB' if method == 'OBBAngle' else ('CLS' if score is not None else '失败')
                         sample_hash = collect_sample(
@@ -1437,7 +1442,7 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                             ref=ref_id, code=part_code_from_xml, package=package_name, defect=f'Type{algo_type}',
                             window=win_id, digest=sample_hash, raw=original[0], lot=task_order,
                             kind=kind, smart=collect == 2, result='OK' if is_ok else 'NG',
-                            note=(f"{note},cad={cad},exp={expected}" if kind == 'OBB' else note),
+                            note=(f"{note},cad={cad},exp={expected}" if kind == 'OBB' else note) + f" | {route_note}",
                             ext=os.path.splitext(image_name)[1].lower())
                     part_detection_details.append(
                         f"{model} threshold={threshold}:T{algo_type}{method}[win{win_id}]:{note};res={'OK' if is_ok else 'NG'}")

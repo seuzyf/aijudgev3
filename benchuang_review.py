@@ -95,10 +95,14 @@ def compile_rules(contents, smt=False):
     return rules
 
 
-def match_rules(rules, *fields):
+def match_rules(rules, *fields, trace=None):
+    """可选地记录各报错实际采用的行及被覆盖的不同配置。"""
+    if trace is not None:
+        trace.clear()
     models = {}
     blocked = set()
     sources = {}
+    conflicts = {}
     for line, patterns, types, model, threshold in rules:
         if len(fields) != len(patterns):
             raise ValueError('器件字段与规则表不一致')
@@ -122,8 +126,15 @@ def match_rules(rules, *fields):
                 if algo_type not in models:
                     models[algo_type] = model, threshold
                     sources[algo_type] = line
+                elif trace is not None and models[algo_type] != (model, threshold):
+                    conflicts.setdefault(algo_type, []).append(f"第{line}行 {model} 阈值={threshold}")
     for key in blocked:
         models.pop(key, None)
+    if trace is not None:
+        for key, (name, threshold) in models.items():
+            trace[key] = f"采用第{sources[key]}行 {name} 阈值={threshold}"
+            if key in conflicts:
+                trace[key] += "，同时命中但未采用 " + "、".join(conflicts[key])
     if models:
         logger.debug("[复判规则] 器件 %s 可判报错及对应白名单行号 %s",
                      fields, {key: sources[key] for key in sorted(models)})
