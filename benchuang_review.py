@@ -273,11 +273,9 @@ class Stage:
         return f"{self.name}={label}({time.monotonic() - started:.1f}s)"
 
 
-def log_heartbeat(stop, stages, interval=10, sample=None):
+def log_heartbeat(stop, stages, interval=10):
     next_heartbeat = time.monotonic() + interval
     warned = {}
-    if sample:
-        sample()
     while not stop.wait(min(1, interval)):
         now = time.monotonic()
         for stage in stages:
@@ -286,7 +284,5 @@ def log_heartbeat(stop, stages, interval=10, sample=None):
                 logging.warning("[慢操作] %s %s 已持续%.1fs", stage.name, label, now - started)
                 warned[stage] = started
         if now >= next_heartbeat:
-            if sample:
-                sample()
             logger.debug("[心跳] %s", ' '.join(stage.describe() for stage in stages))
             next_heartbeat = now + interval

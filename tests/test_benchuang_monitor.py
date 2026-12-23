@@ -310,15 +310,8 @@ class MonitorTest(unittest.TestCase):
             self.assertEqual((self.root/'missing_cls_OK_1.jpg').read_bytes(), b'other')
             self.assertEqual((self.root/next_name).read_bytes(), b'second')
 
-    def test_station_resources_and_session_options(self):
-        from benchuang_runtime import ResourceLog
+    def test_station_session_options(self):
         opts = self.v2.station_options()
         self.assertEqual((opts.intra_op_num_threads, opts.inter_op_num_threads), (2, 1))
         for group in ('intra', 'inter'):
             self.assertEqual(opts.get_session_config_entry('session.' + group + '_op.allow_spinning'), '0')
-        monitor = ResourceLog()
-        monitor.sample()
-        monitor.next_sample = 0
-        with self.assertLogs('aoi.benchuang_runtime', 'DEBUG') as logs:
-            monitor.sample()
-        self.assertIn('RSS=', logs.output[0])

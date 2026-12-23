@@ -26,7 +26,7 @@ import numpy as np
 import onnxruntime as ort
 
 from sample_store import collect_sample, want_extra
-from benchuang_runtime import BoardLedger, ResourceLog, lower_scan_priority, measure, record_retry
+from benchuang_runtime import BoardLedger, lower_scan_priority
 from benchuang_review import (
     station_options,
     OBB_MODEL_NAME, ReviewModels, Stage as _Stage, check_cls as _check_cls,
@@ -1834,8 +1834,6 @@ _retry_warning_lock = threading.Lock()
 
 
 def _retry_warning(stage, path, exc):
-    if stage.startswith("NGBuffer"):
-        record_retry()
     key = (stage, os.fspath(path))
     now = time.monotonic()
     with _retry_warning_lock:
@@ -1871,7 +1869,6 @@ def _shared_buffer_opener(path, flags):
         raise
 
 
-@measure('NGBuffer读取')
 def _read_buffer_once(path):
     try:
         with open(path, 'rb', opener=_shared_buffer_opener if os.name == 'nt' else None) as f:
@@ -1964,7 +1961,6 @@ def sync_resultdata_for_board(timestamp, directory, resPath):
         _safe_remove_tree(src)
 
 
-@measure('NGBuffer写入')
 def _write_buffer(path, records, expected):
     text = "Key, Board path\n" + ''.join(f"{k}, {bp}\n" for k, bp in records)
     return _atomic_write_text(path, text, expected)
@@ -2144,7 +2140,7 @@ class _Monitor:
             thread.join(timeout=1)
 
     def _heartbeat(self):
-        log_heartbeat(self.stop, (self.reader, self.worker, self.scanner), HEARTBEAT_SECONDS, ResourceLog().sample)
+        log_heartbeat(self.stop, (self.reader, self.worker, self.scanner), HEARTBEAT_SECONDS)
 
     def next_records(self, immediate=False):
         # 仅接收请求发出后开始读取的快照，避免搬运期间排队的旧记录。
@@ -2207,14 +2203,10 @@ class _Monitor:
             try:
                 self.scanner.set('枚举Image')
                 started = time.monotonic()
-                full = started >= next_full
-                if full:
+                if started >= next_full:
                     cache.clear()
                     next_full = started + 30
                 boards = _scan_image_root_manual(self.image_root, cache)
-                if full or time.monotonic() - started > 1:
-                    logger.debug("[性能] Image枚举 全量=%s 父目录=%d 单板=%d 耗时=%.3fs",
-                                 full, len(cache), len(boards), time.monotonic() - started)
                 _board_index = {(self.image_root, ts): path for ts, path in boards}
                 now = time.monotonic()
                 residual_due = now >= next_residual

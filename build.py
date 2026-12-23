@@ -12,7 +12,7 @@ from utils import DEVICE_MODULE_MAP
 ROOT = Path(__file__).resolve().parent
 RULES = ("benchuangV2.xlsx", "benchuangV4.xlsx")
 ICONS = ("img/icon.ico", "img/icon.png")
-BASE = ("PyInstaller", "psutil", "PyQt5", "openpyxl", "yaml", "numpy", "cv2", "onnxruntime")
+BASE = ("PyInstaller", "PyQt5", "openpyxl", "yaml", "numpy", "cv2", "onnxruntime")
 OPTIONAL = ("torch", "torchvision", "pandas", "PIL", "timm", "ultralytics",
             "pyautogui", "sklearn", "paddle", "paddleocr", "paddlex", "pypdfium2")
 
