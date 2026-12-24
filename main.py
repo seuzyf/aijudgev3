@@ -403,6 +403,7 @@ class PyQtMainEntry(QMainWindow, Ui_mainWindow):
         self.menuSystem.addAction('退出程序', self.quit_app)
         self.btnStartCheck.clicked.connect(self.btnStartCheckClk)
         self.btnStopCheck.clicked.connect(self.btnStopCheckClk)
+        self.preview_ticks = 0
         self.imageTimer = QTimer(self)
         self.imageTimer.timeout.connect(self.update_display_image)
         self.imageTimer.setInterval(PREVIEW_PERIOD_MS)
@@ -624,7 +625,8 @@ class PyQtMainEntry(QMainWindow, Ui_mainWindow):
         if self.worker:
             self.worker.preview.enabled.value = visible
         if visible and self.worker:
-            self.imageTimer.start()
+            if not self.imageTimer.isActive():
+                self.imageTimer.start()
         else:
             self.imageTimer.stop()
 
@@ -756,6 +758,17 @@ class PyQtMainEntry(QMainWindow, Ui_mainWindow):
             self.runLabel.show_state('error')
             self.state.setText('复判进程已退出，请检查日志')
             logging.error('复判进程已退出，退出码 %s', status)
+        if self.worker and self.isVisible() and not self.isMinimized():
+            preview = self.worker.preview
+            if not self.imageTimer.isActive() or not preview.enabled.value:
+                logger.warning('[图片预览] 窗口可见但预览停用，已重新开启')
+                self._sync_preview()
+            self.preview_ticks += 1
+            if self.preview_ticks >= 30:
+                self.preview_ticks = 0
+                logger.debug('[图片预览] 提交=%s 转换=%s 界面已取帧号=%s 最近显示=%s %s',
+                             preview.submitted.value, preview.info[0], preview.last_seen,
+                             self.frameTime.text(), self.imageStatus.full)
         # 隐藏时仍检查子进程存活和错误，统计在窗口恢复后增量补齐。
         if self.stats_busy or not self.isVisible() or self.isMinimized():
             return

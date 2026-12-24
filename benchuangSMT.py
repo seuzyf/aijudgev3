@@ -355,10 +355,12 @@ def read_threshold_from_config(config_path="config.txt"):
     okrange_found = False
     collect_found = False
     lag_found = False
+    max_found = False
 
     okrange_value = default_okrange
     collect_value = default_collect
     lag_value = default_lag
+    max_value = default_max
 
     try:
         if not os.path.exists(config_path):
@@ -366,6 +368,7 @@ def read_threshold_from_config(config_path="config.txt"):
                 f.write(f"okRange={default_okrange}\n")
                 f.write(f"collect={default_collect}\n")
                 f.write(f"lag={default_lag}\n")
+                f.write(f"max={default_max}\n")
             return default_okrange, default_collect, default_lag, default_max
 
         encoding_used = "utf-8-sig"
@@ -393,6 +396,12 @@ def read_threshold_from_config(config_path="config.txt"):
             elif key == "lag":
                 lag_value = float(val)
                 lag_found = True
+            elif key == "max":
+                try:
+                    max_value = int(val)
+                except ValueError:
+                    max_value = default_max
+                max_found = True
 
         append_lines = []
         if not okrange_found:
@@ -401,6 +410,8 @@ def read_threshold_from_config(config_path="config.txt"):
             append_lines.append(f"collect={default_collect}\n")
         if not lag_found:
             append_lines.append(f"lag={default_lag}\n")
+        if not max_found:
+            append_lines.append(f"max={default_max}\n")
 
         if append_lines:
             need_newline = bool(lines) and not lines[-1].endswith("\n")
@@ -410,7 +421,7 @@ def read_threshold_from_config(config_path="config.txt"):
                 for item in append_lines:
                     f.write(item)
 
-        return okrange_value, collect_value, lag_value, default_max
+        return okrange_value, collect_value, lag_value, max_value
     except Exception as e:
         logging.error(f"配置读取失败: {e}")
         return default_okrange, default_collect, default_lag, default_max
@@ -570,7 +581,7 @@ class _BoardReview:
         self.xml_root = xml_root
         self.history = history
         self.stage = stage
-        self.collect = settings[1]
+        _, self.collect, _, self.limit = settings
         self.rules, self.sessions = models.refresh()
         # 缓存检测结果而非最终判定。以规则中最低置信度提取候选，再按窗口筛选。
         self.minimum = {}
@@ -582,6 +593,7 @@ class _BoardReview:
         self.xml_checked = False
         self.xml_folder = None
         self.results = {}
+        self.preview_path = self.preview_image = None
         self.sample_hashes = {}
         self.routes = {}
         self.reused = 0
@@ -648,6 +660,9 @@ class _BoardReview:
         if not self.rules:
             logging.warning("[SMT] 未加载有效规则，本次全部保留 AING")
             return
+        if self.limit > 0 and len(rows) > self.limit:
+            logging.warning("[SMT] 缺陷数 %d 超过 max=%d，全部保留 AING", len(rows), self.limit)
+            return
         for row in rows:
             ref = row.get("REFID", "").strip()
             code = row.get("PARTCODE", "").strip()
@@ -699,14 +714,14 @@ class _BoardReview:
                 except Exception:
                     logging.exception("[SMT] %s %s 推理失败，保留 AING", stem, model)
                     prediction = None
-                self.results[key] = path, prediction, None
-            path, prediction, previous_ok = self.results[key]
+                self.results[key] = path, prediction
+                self.preview_path, self.preview_image = path, image
+            path, prediction = self.results[key]
             try:
                 ok, note = self._decide(model, prediction, threshold)
             except Exception:
                 logging.exception("[SMT] %s %s 判定失败，保留 AING", stem, model)
                 ok, note = False, "decision_error"
-            self.results[key] = path, prediction, ok
             row["FLAG"] = "AIOK" if ok else "AING"
             self.stage.set(f"记录结果 {stem}")
             result = "OK" if ok else "NG"
@@ -721,8 +736,7 @@ class _BoardReview:
                              path.stem, defect, result, details)
             logger.info("[V4] %s  %s  位号=%s  窗口=%s  算法=%s  板=%s",
                         path.name, result, ref, window, row["NG_NAME"], barcode or self.folder.name)
-            if previous_ok != ok:
-                publish(path, row["FLAG"], None if cached else image)
+            publish(path, row["FLAG"], self.preview_image if path == self.preview_path else None)
             if self.collect in (1, 2):
                 copy_image_with_suffix(path, self.history / result, defect, ref)
             if self.collect and (original or self.sample_hashes.get(key)):

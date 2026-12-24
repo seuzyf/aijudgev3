@@ -68,8 +68,11 @@ class SMTReviewTest(unittest.TestCase):
                 patch.object(smt, "_part_xml", return_value=("SOP", 270)), \
                 patch.object(smt, "_letterbox_predict_obb", return_value=(None, "low_conf(max=0.713)")) as infer, \
                 patch.object(smt, "collect_sample", return_value="digest") as collect, \
-                patch.object(smt, "copy_image_with_suffix"), patch.object(smt, "publish"):
+                patch.object(smt, "copy_image_with_suffix"), patch.object(smt, "publish") as publish:
             board.review(rows)
+        self.assertEqual(publish.call_count, 2)
+        self.assertIsNotNone(publish.call_args_list[0].args[2])
+        self.assertIs(publish.call_args_list[0].args[2], publish.call_args_list[1].args[2])
         self.assertEqual(infer.call_count, 1)
         self.assertEqual(collect.call_count, 2)
         for call in collect.call_args_list:
@@ -190,10 +193,11 @@ class SMTReviewTest(unittest.TestCase):
         self.configure(allow, (None, None, "^$", None, None))
         self.assertEqual(self.process("next"), (["AING", "AING"], 0))
 
-    def test_legacy_max_does_not_override_table(self):
+    def test_max_skips_only_above_csv_row_limit(self):
         self.configure(("*", None, None, r"L_LIFT\S_NO_SOLDER", self.rc))
+        self.assertEqual(self.process(limit=1), (["AING", "AING"], 0))
         with self.assertLogs(self.smt.logger, 'DEBUG') as logs:
-            self.assertEqual(self.process(limit=1), (["AIOK", "AIOK"], 1))
+            self.assertEqual(self.process("next", limit=2), (["AIOK", "AIOK"], 1))
         self.assertIn("采用第2行", "\n".join(logs.output))
 
     def test_blacklist_precedes_cached_ok(self):

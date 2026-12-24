@@ -19,6 +19,17 @@ from review_log import ScreenLog
 from window_bar import WindowButton
 
 
+def _preview_source(buffer, next_frame, stop):
+    import numpy as np
+    from review_preview import connect, publish
+    connect(buffer)
+    for value in range(40):
+        publish('same.jpg', 'AIOK', np.full((33, 51, 3), value, dtype=np.uint8))
+    if next_frame.wait(10):
+        publish('same.jpg', 'AIOK', np.full((33, 51, 3), 210, dtype=np.uint8))
+    stop.wait(10)
+
+
 class WorkstationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -349,3 +360,40 @@ class WorkstationTest(unittest.TestCase):
             w.btnStopCheck.click()
             self.assertTrue(w.imageView.picture.isNull())
             self.assertFalse(w.imageStatus.copy_action.isEnabled())
+
+    def test_preview_recovers_after_hide_and_updates_same_name_and_result(self):
+        import multiprocessing
+        from review_preview import PreviewBuffer
+        ctx = multiprocessing.get_context('spawn')
+        buffer = PreviewBuffer(ctx)
+        request, stop = ctx.Event(), ctx.Event()
+        source = ctx.Process(target=_preview_source, args=(buffer, request, stop))
+        w = self.win
+        with patch('main.ReviewProcess') as start:
+            start.return_value.preview = buffer
+            w.btnStartCheck.click()
+            self.wait(lambda: w.imageTimer.isActive())
+            w.hide()
+            source.start()
+            try:
+                self.wait(lambda: buffer.submitted.value == 40)
+                self.assertEqual(buffer.info[0], 0)
+                w.restore_from_tray()
+                self.wait(lambda: w.imageStatus.full == 'same.jpg')
+                self.assertEqual(w.imageView.picture.toImage().pixelColor(2, 2).red(), 39)
+                w.imageTimer.stop()
+                buffer.enabled.value = False
+                request.set()
+                self.wait(lambda: buffer.submitted.value == 41)
+                self.wait(lambda: w.imageView.picture.toImage().pixelColor(2, 2).red() == 210)
+                self.assertEqual(buffer.last_seen, buffer.info[0])
+                self.assertEqual(w.frameResult.key, 'OK')
+            finally:
+                request.set()
+                stop.set()
+                source.join(3)
+                if source.is_alive():
+                    source.terminate()
+                    source.join()
+                w.btnStopCheck.click()
+            self.assertEqual(source.exitcode, 0)
