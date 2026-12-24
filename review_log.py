@@ -100,10 +100,7 @@ def _receive(connection):
 def _review(connection, device, source, target, preview):
     review_preview.connect(preview)
     with connection:
-        config = Path('config.txt')
-        verbose = config.exists() and any(line.replace(b' ', b'') == b'debug=1'
-                                           for line in config.read_bytes().splitlines())
-        logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO,
+        logging.basicConfig(level=logging.INFO,
                             handlers=[_Sender(connection)], force=True)
         try:
             logging.getLogger("aoi").setLevel(logging.DEBUG)

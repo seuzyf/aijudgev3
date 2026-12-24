@@ -381,13 +381,18 @@ class WorkstationTest(unittest.TestCase):
                 w.restore_from_tray()
                 self.wait(lambda: w.imageStatus.full == 'same.jpg')
                 self.assertEqual(w.imageView.picture.toImage().pixelColor(2, 2).red(), 39)
-                w.imageTimer.stop()
-                buffer.enabled.value = False
+                w.showMinimized()
+                self.wait(lambda: not buffer.enabled.value and not w.imageTimer.isActive())
                 request.set()
                 self.wait(lambda: buffer.submitted.value == 41)
+                w.showNormal()
+                self.wait(lambda: w.imageTimer.isActive() and buffer.enabled.value)
                 self.wait(lambda: w.imageView.picture.toImage().pixelColor(2, 2).red() == 210)
                 self.assertEqual(buffer.last_seen, buffer.info[0])
                 self.assertEqual(w.frameResult.key, 'OK')
+                w.imageTimer.stop()
+                buffer.enabled.value = False
+                self.wait(lambda: w.imageTimer.isActive() and buffer.enabled.value)
             finally:
                 request.set()
                 stop.set()

@@ -239,7 +239,7 @@ class MonitorTest(unittest.TestCase):
                 patch.object(v2, 'process_single_xml', return_value=False) as infer, \
                 patch.object(v2, 'sync_and_move_board_packages', return_value=True) as move:
             args = (records, done, {}, cooldown, unittest.mock.Mock(buffer_src=self.src), str(self.root),
-                    str(self.root/'dst'), '', '', (.8, 0, 1, 1, '', 2), None)
+                    str(self.root/'dst'), '', '', (.8, 0, 1, '', 2), None)
             v2._process_records(*args)
             self.assertFalse(done)
             self.assertIn(board.name, cooldown)
@@ -255,7 +255,16 @@ class MonitorTest(unittest.TestCase):
             infer.assert_called_once()
             self.assertEqual(done, [(row, False) for row in records])
 
-    def test_max_skips_only_above_limit_even_with_debug_enabled(self):
+    def test_obsolete_debug_setting_is_ignored_and_not_created(self):
+        v2 = self.v2
+        path = self.root / 'config.txt'
+        with patch.object(v2, '_last_config_mtime', 0), patch.object(v2, '_cached_config', None):
+            v2.read_threshold_from_config(path)
+            self.assertNotIn('debug=', path.read_text(encoding='utf-8-sig'))
+            path.write_text('debug=1\ncollect=2\nlag=0.5\nshopfloor=out\nmax=9\n')
+            self.assertEqual(v2.read_threshold_from_config(path), (.5, 2, .5, 'out', 9))
+
+    def test_max_skips_only_above_limit(self):
         v2 = self.v2
         board = self.root / 'Image' / self.first[:14]
         board.mkdir(parents=True)
@@ -269,7 +278,7 @@ class MonitorTest(unittest.TestCase):
                 done = []
                 infer.reset_mock()
                 v2._process_records([('0', self.first)], done, {}, {}, unittest.mock.Mock(buffer_src=self.src),
-                                    str(self.root), str(self.root/'dst'), '', '', (.8, 0, 1, 1, '', limit), None)
+                                    str(self.root), str(self.root/'dst'), '', '', (.8, 0, 1, '', limit), None)
                 self.assertEqual(infer.called, expected)
                 self.assertEqual(done, [(('0', self.first), expected)])
 
@@ -306,7 +315,7 @@ class MonitorTest(unittest.TestCase):
                 patch.object(v2, 'wait_io_for_path', wraps=v2.wait_io_for_path) as wait:
             for _ in range(2):
                 v2._process_records(rows, done, {}, {}, unittest.mock.Mock(), str(self.root),
-                                    str(dst), '', '', (.8, 0, 1, 0, '', 0), None)
+                                    str(dst), '', '', (.8, 0, 1, '', 0), None)
             wait.assert_called_once_with(str(board), 1)
             self.assertEqual(done, [(rows[0], True)] * 2)
         for folder in (board, temp, data):

@@ -193,10 +193,7 @@ class FileOpLogger:
 class FS:
     @staticmethod
     def makedirs(path, exist_ok=True):
-        existed = os.path.exists(path)
         os.makedirs(path, exist_ok=exist_ok)
-        if not existed and _cached_config[3]:
-            FileOpLogger.log("mkdir", src=path)
 
     @staticmethod
     def copy2(src, dst):
@@ -208,7 +205,7 @@ class FS:
         try:
             shutil.copy2(src, dst)
             elapsed = (time.time() - t0) * 1000
-            if elapsed >= 500 or _cached_config[3]:
+            if elapsed >= 500:
                 FileOpLogger.log("复制文件", src=src, dst=dst, extra=f"{elapsed:.1f}ms")
             return True
         except Exception as e:
@@ -261,13 +258,13 @@ class FS:
 
 
 # ================= 配置读取 =================
-_cached_config = (0.5, 0, 1.0, 0, "", 0)
+_cached_config = (0.5, 0, 1.0, "", 0)
 _last_config_mtime = 0
 
 
 def read_threshold_from_config(config_path='config.txt', directory='.'):
     global _cached_config, _last_config_mtime
-    default_okrange, default_collect, default_lag, default_debug = 0.5, 0, 1.0, 0
+    default_okrange, default_collect, default_lag = 0.5, 0, 1.0
     default_max_ng = 0
     parent_dir = os.path.dirname(os.path.abspath(directory)) if directory else '.'
     default_shopfloor = os.path.join(parent_dir, "ShopFloor")
@@ -276,9 +273,9 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
         if not os.path.exists(config_path):
             with open(config_path, 'w', encoding='utf-8-sig') as f:
                 f.write(f"okRange={default_okrange}\ncollect={default_collect}\n"
-                        f"lag={default_lag}\ndebug={default_debug}\n"
+                        f"lag={default_lag}\n"
                         f"shopfloor={default_shopfloor}\nmax={default_max_ng}\n")
-            return default_okrange, default_collect, default_lag, default_debug, default_shopfloor, default_max_ng
+            return default_okrange, default_collect, default_lag, default_shopfloor, default_max_ng
 
         current_mtime = os.path.getmtime(config_path)
         if current_mtime == _last_config_mtime:
@@ -293,7 +290,7 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
             with open(config_path, 'r', encoding='gbk') as f:
                 lines = f.readlines()
 
-        okrange_value, collect_value, lag_value, debug_value = default_okrange, default_collect, default_lag, default_debug
+        okrange_value, collect_value, lag_value = default_okrange, default_collect, default_lag
         shopfloor_value = default_shopfloor
         max_ng_value = default_max_ng
         parsed_keys = set()
@@ -311,8 +308,6 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
                 collect_value = int(val); parsed_keys.add(key)
             elif key == "lag":
                 lag_value = float(val); parsed_keys.add(key)
-            elif key == "debug":
-                debug_value = int(val); parsed_keys.add(key)
             elif key == "shopfloor":
                 shopfloor_value = val; parsed_keys.add(key)
             elif key == "max":
@@ -335,14 +330,14 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
             except Exception as append_err:
                 logging.error(f"配置文件补齐字段失败: {append_err}")
 
-        _cached_config = (okrange_value, collect_value, lag_value, debug_value, shopfloor_value, max_ng_value)
+        _cached_config = (okrange_value, collect_value, lag_value, shopfloor_value, max_ng_value)
         _last_config_mtime = current_mtime
         logger.debug(f"配置已更新: 阈值来自 benchuangV2.xlsx, collect={collect_value}, lag={lag_value}, "
-                     f"debug={debug_value}, shopfloor={shopfloor_value}, max={max_ng_value}")
+                     f"shopfloor={shopfloor_value}, max={max_ng_value}")
         return _cached_config
     except Exception as e:
         logging.error(f"配置读取失败: {e}")
-        return (default_okrange, default_collect, default_lag, default_debug, default_shopfloor, default_max_ng)
+        return (default_okrange, default_collect, default_lag, default_shopfloor, default_max_ng)
 
 
 # ================= 目录稳定检测 =================
@@ -2446,7 +2441,7 @@ def _run_monitor(check, monitor, directory, resPath, okPath, ngPath, buffer_src,
             immediate = False
             monitor.worker.set('读取配置')
             config = read_threshold_from_config(directory=directory)
-            _, _, lag, _, _, _ = config
+            _, _, lag, _, _ = config
             records = _pending_inspections(records, buffer_src, reported_duplicates)
             # 持续来板时每30秒最多穿插一块维护任务，之后重新读取队列。
             if not candidates and not monitor.candidates.empty():
@@ -2495,7 +2490,7 @@ def _cleanup_temp_insp_result(directory, image_dir, src_image_base):
 
 def _process_records(records, records_to_append, pending_ok_files, ng_skip_until,
                      monitor, directory, resPath, okPath, ngPath, config, review_models):
-    okrange, collect, lag, _, shopfloor_dir, max_ng_windows = config
+    okrange, collect, lag, shopfloor_dir, max_ng_windows = config
     ok_records = [r for r in records if '@OK@' in r[1]]
     ng_records = [r for r in records if '@OK@' not in r[1]]
     now = time.time()
