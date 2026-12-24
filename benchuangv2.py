@@ -277,7 +277,7 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
             with open(config_path, 'w', encoding='utf-8-sig') as f:
                 f.write(f"okRange={default_okrange}\ncollect={default_collect}\n"
                         f"lag={default_lag}\ndebug={default_debug}\n"
-                        f"shopfloor={default_shopfloor}\nmax={default_max_ng}\n")
+                        f"shopfloor={default_shopfloor}\n")
             return default_okrange, default_collect, default_lag, default_debug, default_shopfloor, default_max_ng
 
         current_mtime = os.path.getmtime(config_path)
@@ -295,7 +295,6 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
 
         okrange_value, collect_value, lag_value, debug_value = default_okrange, default_collect, default_lag, default_debug
         shopfloor_value = default_shopfloor
-        max_ng_value = default_max_ng
         parsed_keys = set()
 
         for line in lines:
@@ -315,18 +314,10 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
                 debug_value = int(val); parsed_keys.add(key)
             elif key == "shopfloor":
                 shopfloor_value = val; parsed_keys.add(key)
-            elif key == "max":
-                try:
-                    max_ng_value = int(val)
-                except ValueError:
-                    max_ng_value = default_max_ng
-                parsed_keys.add(key)
 
         append_lines = []
         if "shopfloor" not in parsed_keys:
             append_lines.append(f"shopfloor={default_shopfloor}\n")
-        if "max" not in parsed_keys:
-            append_lines.append(f"max={default_max_ng}\n")
         if append_lines:
             try:
                 with open(config_path, 'a', encoding=encoding_used) as f:
@@ -335,10 +326,10 @@ def read_threshold_from_config(config_path='config.txt', directory='.'):
             except Exception as append_err:
                 logging.error(f"配置文件补齐字段失败: {append_err}")
 
-        _cached_config = (okrange_value, collect_value, lag_value, debug_value, shopfloor_value, max_ng_value)
+        _cached_config = (okrange_value, collect_value, lag_value, debug_value, shopfloor_value, default_max_ng)
         _last_config_mtime = current_mtime
         logger.debug(f"配置已更新: 阈值来自 benchuangV2.xlsx, collect={collect_value}, lag={lag_value}, "
-                     f"debug={debug_value}, shopfloor={shopfloor_value}, max={max_ng_value}")
+                     f"debug={debug_value}, shopfloor={shopfloor_value}")
         return _cached_config
     except Exception as e:
         logging.error(f"配置读取失败: {e}")
@@ -848,34 +839,6 @@ def _write_shopfloor_xml(shopfloor_dir, board_code, timestamp_str, raw_path,
     return sf_filepath, sf_content
 
 
-def _count_ng_windows(xml_path):
-    try:
-        tree = ET.parse(xml_path)
-        root = tree.getroot()
-    except Exception as e:
-        logging.warning(f"[窗口统计] XML 解析失败: {xml_path}, 错误: {e}")
-        return 0
-
-    container_nodes = root.findall('.//RawDataContainer') or root.findall('.//RAWDATACONTAINER')
-    loop_nodes = container_nodes if container_nodes else (root.findall('.//PartData') or root.findall('.//PARTDATA'))
-
-    total_enabled = 0
-    for node in loop_nodes:
-        window_nodes = (node.findall('.//WindowData')
-                        or node.findall('.//WINDOWDATA')
-                        or node.findall('.//windowdata'))
-        for window in window_nodes:
-            enable_node = None
-            for e_tag in ['ENABLE', 'Enable', 'enable', 'IsEnable']:
-                enable_node = window.find(e_tag)
-                if enable_node is not None:
-                    break
-            if (enable_node is not None and enable_node.text
-                    and enable_node.text.strip().lower() == 'true'):
-                total_enabled += 1
-    return total_enabled
-
-
 # ================= ★ OBB / CLS 推理辅助 =================
 def _angular_diff(a, b):
     diff = abs(a - b) % 360.0
@@ -927,16 +890,6 @@ def _resolve_angle_tolerance(part_id, win_id, resultdata_window_params, default=
         except (ValueError, TypeError):
             pass
     return default
-
-
-def _mount_property(window, part):
-    # 新格式的 PropertyType 在窗口，旧格式也可能放在 PartData。
-    for source, node in (('WindowData', window), ('PartData', part)):
-        for child in node:
-            if child.tag.lower() == 'propertytype' and child.text:
-                value = child.text.strip()
-                return value.lower() == 'mount', f"{source}.PropertyType={value or '空'}"
-    return False, "XML 缺少 PropertyType 或值为空"
 
 
 def _extract_xml_angle(part_node):
@@ -1385,8 +1338,8 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                               or window.findall('.//ALGORITHMDATA')
                               or window.findall('.//algorithmdata'))
                 # ResultData 按窗口清除缺陷。一个窗口只要包含禁判项，就不能被其他算法放行。
-                is_mount, mount_detail = _mount_property(window, part)
                 routes = {}
+                blocked_window = False
                 for algo_node in algo_nodes:
                     raw_type = get_text_ignore_case(algo_node, ['Type', 'TYPE', 'type'])
                     algo_type = re.sub(r'^type\s*', '', raw_type.strip().lower())
@@ -1398,15 +1351,13 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                         reason = route
                     elif session is None:
                         reason = f"{route}，模型未加载"
-                    elif algo_type == '0' and not is_mount:
-                        reason = f"{route}，Type0 仅允许 Mount 窗口，{mount_detail}"
                     else:
                         reason = None
                     if reason:
                         logger.debug("[V2跳过] %s 窗口=%s Type%s | %s | 整个窗口保留 NG",
                                      context, win_id, algo_type, reason)
-                        routes.clear()
-                        break
+                        blocked_window = True
+                        continue
                     routes[algo_type] = model, threshold
 
                 if not routes:
@@ -1464,9 +1415,8 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                             ext=os.path.splitext(image_name)[1].lower())
                     part_detection_details.append(
                         f"{model} threshold={threshold}:T{algo_type}{method}[win{win_id}]:{note};res={'OK' if is_ok else 'NG'}")
-                    if is_ok:
+                    if is_ok and not blocked_window:
                         window_ai_ok = True
-                        break
 
             if window_ai_ok:
                 if not is_native_ok:
@@ -2508,7 +2458,7 @@ def _cleanup_temp_insp_result(directory, image_dir, src_image_base):
 
 def _process_records(records, records_to_append, pending_ok_files, ng_skip_until,
                      monitor, directory, resPath, okPath, ngPath, config, review_models):
-    okrange, collect, lag, debug, shopfloor_dir, max_ng_windows = config
+    okrange, collect, lag, _, shopfloor_dir, _ = config
     ok_records = [r for r in records if '@OK@' in r[1]]
     ng_records = [r for r in records if '@OK@' not in r[1]]
     now = time.time()
@@ -2654,27 +2604,14 @@ def _process_records(records, records_to_append, pending_ok_files, ng_skip_until
                     logger.debug("[NG批量] 队列已变化，跳过旧记录 %s", timestamp)
                     continue
 
-                if debug == 1:
+                try:
+                    monitor.worker.set(f'AI复判 {timestamp}')
+                    is_now_all_ok = process_single_xml(
+                        ng_xml_path, image_dir, okrange, collect,
+                        okPath, ngPath, shopfloor_dir, directory, resPath, review_models)
+                except Exception as e:
+                    logging.error(f"[NG批量] 复判 {timestamp} 异常: {e}", exc_info=True)
                     is_now_all_ok = False
-                else:
-                    try:
-                        ng_window_count = _count_ng_windows(ng_xml_path)
-                    except Exception:
-                        ng_window_count = 0
-
-                    if max_ng_windows > 0 and ng_window_count > max_ng_windows:
-                        logging.warning(
-                            f"[NG批量] 板件 {timestamp} NG窗口数 {ng_window_count} > 上限 {max_ng_windows}，跳过AI复判直接搬运")
-                        is_now_all_ok = False
-                    else:
-                        try:
-                            monitor.worker.set(f'AI复判 {timestamp}')
-                            is_now_all_ok = process_single_xml(
-                                ng_xml_path, image_dir, okrange, collect,
-                                okPath, ngPath, shopfloor_dir, directory, resPath, review_models)
-                        except Exception as e:
-                            logging.error(f"[NG批量] 复判 {timestamp} 异常: {e}", exc_info=True)
-                            is_now_all_ok = False
 
                 monitor.worker.set(f'搬运单板 {timestamp}')
                 if not image_dir_in_dst:

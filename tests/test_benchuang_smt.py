@@ -34,7 +34,7 @@ class SMTReviewTest(unittest.TestCase):
         book.save(self.rules)
         book.close()
 
-    def process(self, board="board", arrays=("1", "1")):
+    def process(self, board="board", arrays=("1", "1"), limit=0):
         folder = Path(board)
         folder.mkdir()
         with (folder / "sample.csv").open("w", newline="") as f:
@@ -46,7 +46,7 @@ class SMTReviewTest(unittest.TestCase):
                 patch.object(self.smt, "_read_image", return_value=(Path("1@374.jpg"), object())), \
                 patch.object(self.smt, "publish"), \
                 patch.object(self.smt, "cls_score", side_effect=lambda img, model: (.88 if model == self.rc else .2, "test")) as infer:
-            self.smt._process_folder(folder, Path("xml"), self.models, (.8, 0, 0, 0),
+            self.smt._process_folder(folder, Path("xml"), self.models, (.8, 0, 0, limit),
                                      Path("history"), Path("AI"), Stage("测试"))
         with Path("AI/sample.csv").open(encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f))
@@ -182,13 +182,19 @@ class SMTReviewTest(unittest.TestCase):
         self.configure(("*", "^999", None, r"L_LIFT\S_NO_SOLDER", self.rc))
         self.assertEqual(self.process(), (["AING", "AING"], 0))
 
-    def test_missing_package_cannot_bypass_possible_blacklist(self):
+    def test_missing_package_matches_only_explicit_empty_regex(self):
         allow = ("*", None, None, r"L_LIFT\S_NO_SOLDER", self.rc)
         self.configure(allow, ("C19", None, "BGA", "S_NO_SOLDER", None),
-                       ("^R", None, "SCN", None, None))
-        self.assertEqual(self.process(), (["AIOK", "AING"], 1))
-        self.configure(allow, (None, None, "BGA", None, None))
+                       (None, None, "SCN", None, None))
+        self.assertEqual(self.process(), (["AIOK", "AIOK"], 1))
+        self.configure(allow, (None, None, "^$", None, None))
         self.assertEqual(self.process("next"), (["AING", "AING"], 0))
+
+    def test_legacy_max_does_not_override_table(self):
+        self.configure(("*", None, None, r"L_LIFT\S_NO_SOLDER", self.rc))
+        with self.assertLogs(self.smt.logger, 'DEBUG') as logs:
+            self.assertEqual(self.process(limit=1), (["AIOK", "AIOK"], 1))
+        self.assertIn("采用第2行", "\n".join(logs.output))
 
     def test_blacklist_precedes_cached_ok(self):
         allow = ("C19", None, None, r"L_LIFT\S_NO_SOLDER", self.rc)

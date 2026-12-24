@@ -106,16 +106,13 @@ def match_rules(rules, *fields, trace=None):
     for line, patterns, types, model, threshold in rules:
         if len(fields) != len(patterns):
             raise ValueError('器件字段与规则表不一致')
-        # 已知字段冲突时排除该行。缺字段时不能据此放行，也不能排除潜在黑名单。
-        conditions = [(pattern, value) for pattern, value in zip(patterns, fields)
-                      if pattern is not None]
-        if any(value and not pattern.search(value) for pattern, value in conditions):
+        # 黑白名单使用相同的匹配条件，缺失字段按空字符串参与正则匹配。
+        if any(pattern is not None and not pattern.search(value or "")
+               for pattern, value in zip(patterns, fields)):
             continue
-        if any(not value for _, value in conditions):
-            if model is not None:
-                continue
-            logger.debug("[复判规则] 器件 %s 字段缺失，无法排除第 %d 行黑名单，按禁判处理", fields, line)
         if not types:  # 报错列留空，无论 Model 是否填写均禁判整颗器件。
+            if trace is not None:
+                trace[""] = f"第{line}行整颗禁判"
             logger.debug("[复判规则] 第 %d 行禁判整颗器件 %s", line, fields)
             return {}
         if model is None:  # Model 留空，只禁判指定报错，优先于任意位置的放行规则。

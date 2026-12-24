@@ -90,18 +90,24 @@ class V2RoutingTest(unittest.TestCase):
         self.assertIn('采用第5行', rotated['note'])
         self.assertNotIn('未采用', rotated['note'])
 
-    def test_log_separates_type0_guard_from_checked_windows(self):
+    def test_type0_uses_table_with_non_mount_and_missing_property(self):
         part = self.part(1835, 'SR0402-TA', [(1, 8), (2, 8), (3, 0), (4, 0)])
         part = part.replace('<PackageName>', '<RefID>R714</RefID><PackageName>')
         part = part.replace('<ID>Window3', '<PropertyType>Lead</PropertyType><ID>Window3')
         with self.assertLogs(self.v2.logger, 'DEBUG') as logs:
-            self.assertFalse(self.review(part, 2))
+            self.assertTrue(self.review(part, 4))
         text = '\n'.join(logs.output)
-        self.assertIn('窗口=3 Type0 | 命中第3行', text)
-        self.assertIn('WindowData.PropertyType=Lead', text)
-        self.assertIn('XML 缺少 PropertyType', text)
-        self.assertIn('实判2窗  通过2窗  未过0窗  跳过窗口=3,4（保留NG）', text)
-        self.assertNotIn('可判报错及对应白名单行号', text)
+        for window in (3, 4):
+            self.assertIn(f'窗口={window} Type0 | 采用第3行', text)
+        self.assertIn('实判4窗  通过4窗  未过0窗', text)
+        self.assertNotIn('[V2跳过]', text)
+
+    def test_mixed_window_runs_matched_types_without_clearing_unmatched_defects(self):
+        for types, expected in [([0, 8], True), ([16, 0, 8], False), ([8, 0, 16], False)]:
+            part = self.part(1, 'SR0402-TA', [(1, 0)])
+            algorithms = ''.join(f'<AlgorithmData><Type>{t}</Type></AlgorithmData>' for t in types)
+            part = part.replace('<AlgorithmData><Type>0</Type></AlgorithmData>', algorithms)
+            self.assertEqual(self.review(part, 2), expected)
 
     def test_type0_mount_and_unloaded_model(self):
         part = self.part(1, 'SR0402-TA', [(3, 0)])

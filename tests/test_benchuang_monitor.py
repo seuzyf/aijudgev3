@@ -232,14 +232,14 @@ class MonitorTest(unittest.TestCase):
         records = [('0', self.first), ('3', self.first)]
         board = self.root / 'Image' / self.first[:14]
         board.mkdir(parents=True)
-        (board/'Total result NG.xml').write_text('<total/>')
+        (board/'Total result NG.xml').write_text('<total><PartData>' + '<WindowData><ENABLE>true</ENABLE></WindowData>' * 2 + '</PartData></total>')
         done, cooldown = [], {}
         with patch.object(v2, '_ledger', self.ledger()), patch.object(v2.time, 'sleep'), \
                 patch.object(v2, 'get_folder_signature', side_effect=[1, 2, 3, 4, 4, 4, 4, 4]), \
                 patch.object(v2, 'process_single_xml', return_value=False) as infer, \
                 patch.object(v2, 'sync_and_move_board_packages', return_value=True) as move:
             args = (records, done, {}, cooldown, unittest.mock.Mock(buffer_src=self.src), str(self.root),
-                    str(self.root/'dst'), '', '', (.8, 0, 1, 0, '', 0), None)
+                    str(self.root/'dst'), '', '', (.8, 0, 1, 1, '', 1), None)
             v2._process_records(*args)
             self.assertFalse(done)
             self.assertIn(board.name, cooldown)

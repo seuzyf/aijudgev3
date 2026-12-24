@@ -355,12 +355,10 @@ def read_threshold_from_config(config_path="config.txt"):
     okrange_found = False
     collect_found = False
     lag_found = False
-    max_found = False
 
     okrange_value = default_okrange
     collect_value = default_collect
     lag_value = default_lag
-    max_value = default_max
 
     try:
         if not os.path.exists(config_path):
@@ -368,7 +366,6 @@ def read_threshold_from_config(config_path="config.txt"):
                 f.write(f"okRange={default_okrange}\n")
                 f.write(f"collect={default_collect}\n")
                 f.write(f"lag={default_lag}\n")
-                f.write(f"max={default_max}\n")
             return default_okrange, default_collect, default_lag, default_max
 
         encoding_used = "utf-8-sig"
@@ -396,12 +393,6 @@ def read_threshold_from_config(config_path="config.txt"):
             elif key == "lag":
                 lag_value = float(val)
                 lag_found = True
-            elif key == "max":
-                try:
-                    max_value = int(val)
-                except ValueError:
-                    max_value = default_max
-                max_found = True
 
         append_lines = []
         if not okrange_found:
@@ -410,8 +401,6 @@ def read_threshold_from_config(config_path="config.txt"):
             append_lines.append(f"collect={default_collect}\n")
         if not lag_found:
             append_lines.append(f"lag={default_lag}\n")
-        if not max_found:
-            append_lines.append(f"max={default_max}\n")
 
         if append_lines:
             need_newline = bool(lines) and not lines[-1].endswith("\n")
@@ -421,7 +410,7 @@ def read_threshold_from_config(config_path="config.txt"):
                 for item in append_lines:
                     f.write(item)
 
-        return okrange_value, collect_value, lag_value, max_value
+        return okrange_value, collect_value, lag_value, default_max
     except Exception as e:
         logging.error(f"配置读取失败: {e}")
         return default_okrange, default_collect, default_lag, default_max
@@ -581,7 +570,7 @@ class _BoardReview:
         self.xml_root = xml_root
         self.history = history
         self.stage = stage
-        _, self.collect, _, self.limit = settings
+        self.collect = settings[1]
         self.rules, self.sessions = models.refresh()
         # 缓存检测结果而非最终判定。以规则中最低置信度提取候选，再按窗口筛选。
         self.minimum = {}
@@ -659,9 +648,6 @@ class _BoardReview:
         if not self.rules:
             logging.warning("[SMT] 未加载有效规则，本次全部保留 AING")
             return
-        if self.limit > 0 and len(rows) > self.limit:
-            logging.warning("[SMT] 缺陷数 %d 超过 max=%d，全部保留 AING", len(rows), self.limit)
-            return
         for row in rows:
             ref = row.get("REFID", "").strip()
             code = row.get("PARTCODE", "").strip()
@@ -676,8 +662,10 @@ class _BoardReview:
                 package, angle = self._metadata(stem, row, True)
             route = ref, code, package
             if route not in self.routes:
-                self.routes[route] = match_rules(self.rules, *route)
-            model, threshold = self.routes[route].get(defect, (None, None))
+                trace = {}
+                self.routes[route] = match_rules(self.rules, *route, trace=trace), trace
+            models, trace = self.routes[route]
+            model, threshold = models.get(defect, (None, None))
             if not self.package_rules and (model == OBB_MODEL_NAME or self.collect):
                 package, angle = self._metadata(stem, row, model == OBB_MODEL_NAME)
             window = row.get("WINDID", "")
@@ -693,8 +681,8 @@ class _BoardReview:
                                            ref=ref,code=code,package=package,defect=defect,window=window)
                     except Exception:
                         logging.exception('[样本] 未匹配器件无法收集')
-                logger.debug("[SMT] 跳过 %s 位号=%s 料号=%s 窗口=%s NG_NAME=%s，保留 AING",
-                             stem, ref, code, window, defect)
+                logger.debug("[V4跳过] 器件=%s 位号=%s 料号=%s 封装=%s 窗口=%s NG_NAME=%s | %s，保留 AING",
+                             stem, ref, code, package, window, defect, trace.get(defect, trace.get("", "未命中白名单")))
                 continue
             key = (array, part, os.path.normcase(model))
             cached = key in self.results
@@ -724,8 +712,8 @@ class _BoardReview:
             result = "OK" if ok else "NG"
             self.passed += int(ok)
             details = f"{model} threshold={threshold} {note} win={window} cached={int(cached)}"
-            logger.debug("[SMT] 器件=%s 窗口=%s NG_NAME=%s 模型=%s 复用=%s 结果=%s %s",
-                         stem, window, defect, model, cached, row["FLAG"], note)
+            logger.debug("[SMT] 器件=%s 窗口=%s NG_NAME=%s %s 复用=%s 结果=%s %s",
+                         stem, window, defect, trace[defect], cached, row["FLAG"], note)
             task = next((row[k].strip() for k in ("TASK_ORDER", "TASKORDER", "LOT_NO", "LOTNO", "LOT", "任务令")
                          if row.get(k, "").strip()), "Unknown")
             barcode = row.get("ARRAY_BARCODE", "").strip() or row.get("BOARD_BARCODE", "").strip()
