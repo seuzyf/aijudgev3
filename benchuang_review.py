@@ -100,7 +100,7 @@ def match_rules(rules, *fields, trace=None):
     if trace is not None:
         trace.clear()
     models = {}
-    blocked = set()
+    blocked = {}
     sources = {}
     conflicts = {}
     for line, patterns, types, model, threshold in rules:
@@ -120,7 +120,8 @@ def match_rules(rules, *fields, trace=None):
             return {}
         if model is None:  # Model 留空，只禁判指定报错，优先于任意位置的放行规则。
             logger.debug("[复判规则] 第 %d 行禁判器件 %s 的报错 %s", line, fields, ','.join(sorted(types)))
-            blocked.update(types)
+            for key in types:
+                blocked.setdefault(key, line)
         else:
             for algo_type in types:
                 if algo_type not in models:
@@ -130,15 +131,20 @@ def match_rules(rules, *fields, trace=None):
                     conflicts.setdefault(algo_type, []).append(f"第{line}行 {model} 阈值={threshold}")
     for key in blocked:
         models.pop(key, None)
+        if trace is not None:
+            trace[key] = f"第{blocked[key]}行禁判（模型为空或阈值无效）"
     if trace is not None:
         for key, (name, threshold) in models.items():
             trace[key] = f"采用第{sources[key]}行 {name} 阈值={threshold}"
             if key in conflicts:
                 trace[key] += "，同时命中但未采用 " + "、".join(conflicts[key])
-    if models:
-        logger.debug("[复判规则] 器件 %s 可判报错及对应白名单行号 %s",
-                     fields, {key: sources[key] for key in sorted(models)})
-    elif not blocked:
+    if models and trace is None:
+        by_line = {}
+        for key in sorted(models):
+            by_line.setdefault(sources[key], []).append(key)
+        logger.debug("[复判规则] 位号=%s 料号=%s 封装=%s | %s", *fields,
+                     "，".join(f"第{line}行 {', '.join(keys)}" for line, keys in by_line.items()))
+    elif not models and not blocked:
         logger.debug("[复判规则] 器件 %s 未命中任何规则，保留 NG", fields)
     return models
 

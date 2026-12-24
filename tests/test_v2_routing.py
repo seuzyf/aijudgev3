@@ -89,3 +89,26 @@ class V2RoutingTest(unittest.TestCase):
         self.assertEqual(tuple(rotated)[1:4], ('benchuang_obb.onnx', 'SOP', 'Type6'))
         self.assertIn('采用第5行', rotated['note'])
         self.assertNotIn('未采用', rotated['note'])
+
+    def test_log_separates_type0_guard_from_checked_windows(self):
+        part = self.part(1835, 'SR0402-TA', [(1, 8), (2, 8), (3, 0), (4, 0)])
+        part = part.replace('<PackageName>', '<RefID>R714</RefID><PackageName>')
+        part = part.replace('<ID>Window3', '<PropertyType>Lead</PropertyType><ID>Window3')
+        with self.assertLogs(self.v2.logger, 'DEBUG') as logs:
+            self.assertFalse(self.review(part, 2))
+        text = '\n'.join(logs.output)
+        self.assertIn('窗口=3 Type0 | 命中第3行', text)
+        self.assertIn('WindowData.PropertyType=Lead', text)
+        self.assertIn('XML 缺少 PropertyType', text)
+        self.assertIn('实判2窗  通过2窗  未过0窗  跳过窗口=3,4（保留NG）', text)
+        self.assertNotIn('可判报错及对应白名单行号', text)
+
+    def test_type0_mount_and_unloaded_model(self):
+        part = self.part(1, 'SR0402-TA', [(3, 0)])
+        for tag in ('PartData', 'WindowData'):
+            xml = part.replace(f'<{tag}>', f'<{tag}><PropertyType>Mount</PropertyType>')
+            self.assertTrue(self.review(xml, 1))
+        self.models.refresh.return_value[1].clear()
+        with self.assertLogs(self.v2.logger, 'DEBUG') as logs:
+            self.assertFalse(self.review(xml, 0))
+        self.assertIn('模型未加载', '\n'.join(logs.output))

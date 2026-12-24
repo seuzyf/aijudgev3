@@ -929,13 +929,14 @@ def _resolve_angle_tolerance(part_id, win_id, resultdata_window_params, default=
     return default
 
 
-def _is_mount_window(window, part):
+def _mount_property(window, part):
     # 新格式的 PropertyType 在窗口，旧格式也可能放在 PartData。
-    for node in (window, part):
+    for source, node in (('WindowData', window), ('PartData', part)):
         for child in node:
             if child.tag.lower() == 'propertytype' and child.text:
-                return child.text.strip().lower() == 'mount'
-    return False
+                value = child.text.strip()
+                return value.lower() == 'mount', f"{source}.PropertyType={value or '空'}"
+    return False, "XML 缺少 PropertyType 或值为空"
 
 
 def _extract_xml_angle(part_node):
@@ -1359,6 +1360,9 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
         has_enabled_windows = False
         part_ai_rescued_count = 0
         part_window_count = 0
+        skipped_windows = []
+        used_algorithms = {}
+        context = f"器件={parent_id}@{part_id} 位号={ref_id} 料号={part_code_from_xml} 封装={package_name}"
 
         for window, win_id in zip(window_nodes, window_ids):
             enable_node = None
@@ -1381,21 +1385,34 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                               or window.findall('.//ALGORITHMDATA')
                               or window.findall('.//algorithmdata'))
                 # ResultData 按窗口清除缺陷。一个窗口只要包含禁判项，就不能被其他算法放行。
-                is_mount = _is_mount_window(window, part)
+                is_mount, mount_detail = _mount_property(window, part)
                 routes = {}
                 for algo_node in algo_nodes:
                     raw_type = get_text_ignore_case(algo_node, ['Type', 'TYPE', 'type'])
                     algo_type = re.sub(r'^type\s*', '', raw_type.strip().lower())
                     model, threshold = models.get(algo_type, (None, None))
                     session = yolo_obb_session if model == OBB_MODEL_NAME else sessions.get(model)
-                    if session is None or (algo_type == '0' and not is_mount):
-                        logger.debug("[复判规则] 跳过器件=%s@%s 位号=%s 封装=%s 窗口=%s Type=%s Mount=%s",
-                                     parent_id, part_id, ref_id, package_name, win_id, raw_type, is_mount)
+                    route = rule_trace.get(algo_type, "未命中该报错的白名单")
+                    route = route.replace("采用第", "命中第", 1)
+                    if not model:
+                        reason = route
+                    elif session is None:
+                        reason = f"{route}，模型未加载"
+                    elif algo_type == '0' and not is_mount:
+                        reason = f"{route}，Type0 仅允许 Mount 窗口，{mount_detail}"
+                    else:
+                        reason = None
+                    if reason:
+                        logger.debug("[V2跳过] %s 窗口=%s Type%s | %s | 整个窗口保留 NG",
+                                     context, win_id, algo_type, reason)
                         routes.clear()
                         break
                     routes[algo_type] = model, threshold
 
                 if not routes:
+                    skipped_windows.append(win_id)
+                    if not algo_nodes:
+                        logger.debug("[V2跳过] %s 窗口=%s | 缺少 AlgorithmData，保留 NG", context, win_id)
                     part_is_fully_ok = False
                     continue
                 if img_for_dim is None:
@@ -1431,9 +1448,10 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                         is_ok, note = _check_cls(img_for_dim, threshold=threshold, cls_session=sessions[model])
 
                     route_note = rule_trace[algo_type]
-                    logger.debug("[复判选模] 板=%s 器件=%s@%s 位号=%s 料号=%s 封装=%s 窗口=%s Type%s %s",
-                                 os.path.basename(folder_path), parent_id, part_id, ref_id,
-                                 part_code_from_xml, package_name, win_id, algo_type, route_note)
+                    used_algorithms[part_algo_log] = None
+                    logger.debug("[复判选模] 板=%s %s 窗口=%s Type%s | %s | %s %s",
+                                 os.path.basename(folder_path), context, win_id, algo_type, route_note,
+                                 "OK" if is_ok else "NG", note)
                     if original:
                         kind = 'OBB' if method == 'OBBAngle' else ('CLS' if score is not None else '失败')
                         sample_hash = collect_sample(
@@ -1500,9 +1518,11 @@ def process_single_xml(xml_path, folder_path, okrange, collect, okPath, ngPath, 
                 image_name_for_csv = f"{original_base_name}_{safe_part_code}_{safe_ref_id}_{part_algo_log}_{part_final_res}.jpg"
             write_to_history(task_order, program_name, board_code, image_name_for_csv,
                              part_algo_log, part_final_res, detection_info_str)
-            logger.info("[V2] %s  %s  位号=%s  算法=%s  通过窗口=%s/%s  板=%s",
-                        image_name, part_final_res, ref_id, part_algo_log,
-                        part_ai_rescued_count, part_window_count, board_code)
+            skipped = f"  跳过窗口={','.join(skipped_windows)}（保留NG）" if skipped_windows else ""
+            logger.info("[V2] %s  %s  位号=%s  算法=%s  实判%d窗  通过%d窗  未过%d窗%s  板=%s",
+                        image_name, part_final_res, ref_id, "、".join(used_algorithms),
+                        part_window_count, part_ai_rescued_count, part_window_count - part_ai_rescued_count,
+                        skipped, board_code)
             publish(image_path, part_final_check, img_for_dim)
 
     logger.debug(f"单板 {board_code} 复判完成：共检查支持的NG窗口 {total_win_checked} 个，AI 复判为 OK 的窗口 {total_win_ok} 个")
